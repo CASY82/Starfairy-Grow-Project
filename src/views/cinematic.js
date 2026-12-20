@@ -175,14 +175,44 @@ export function initCinematic({ store, audio, toast, onDone }) {
     summonScene.setAttribute('aria-hidden', 'true');
     const count = currentResults.length;
     $('#resultSummary').innerHTML = count >= 10 ? rarityCountSummary(currentResults) : '';
+    const fresh=currentResults.filter(x=>x.isNew);
+    if(fresh.length) $('#resultSummary').append(' · 신규 '+fresh.map(x=>x.name).join(' · '));
     resultGrid.innerHTML = currentResults.map((item, index) => {
+      const info=store.mergeInfoFor(item.name);
+      const duplicate=info.maxed?'최대 성급 · 기억의 별':'다음 성급까지 '+Math.max(0,info.cost-info.pool)+'조각'+(info.needOwnShard && !info.ownShards?' · 전용 필요':'');
       const portrait = `<img src="${heroArtPath(item.name)}" alt="">`;
       return `<article class="result-item ${item.rarity}" style="animation-delay:${Math.min(index, 20) * 45}ms">
         ${item.isNew ? '<span class="new-badge">NEW</span>' : ''}
         <div class="result-portrait">${portrait}</div>
-        <div class="result-copy"><small>${rarityLabel(item.rarity)} · ${item.rarity.toUpperCase()}</small><strong>${item.name}</strong><span>${item.isNew ? `${item.element} · ${item.role}` : '중복 · 기억의 별 +10'}</span></div>
+        <div class="result-copy"><small>${rarityLabel(item.rarity)} · ${item.rarity.toUpperCase()}</small><strong>${item.name}</strong><span>${item.isNew ? `${item.element} · ${item.role}` : duplicate}</span></div>
       </article>`;
     }).join('');
+    resultGrid.querySelectorAll('.result-item').forEach((node,i)=>{
+      const item=currentResults[i];
+      if(!item.isNew || item.rarity!=='legendary')return;
+      const btn=document.createElement('button');
+      btn.className='starBtn';
+      btn.textContent='기술 시연';
+      btn.onclick=()=>{
+        const preview=document.createElement('dialog');
+        preview.className='starShow';
+        const portrait=document.createElement('img');
+        portrait.src=heroArtPath(item.name);
+        preview.append(portrait, item.name+' · '+({수호:'내가 앞을 지킬게!',지원:'함께라면 다시 일어설 수 있어!',전사:'내 검을 따라와!',술사:'별빛이여, 쏟아져라!',사수:'목표를 포착했어!'}[item.role]||'함께 가자!'));
+        const effect=document.createElement('div');
+        effect.className='starSkill';
+        effect.textContent=({루나리아:'🌙 ✦ 🌙',이그니스:'🔥 ⚔ 🔥',실바나:'🌿 💚 🌿',녹티스:'➶ ➶ ➶',아우렐:'✧ 🛡 ✧',카르디아:'🐉 🔥 🐉'})[item.name];
+        preview.append(effect);
+        document.body.append(preview);
+        preview.onclose=()=>preview.remove();
+        preview.onclick=()=>preview.close();
+        preview.showModal();
+        if(!store.state.stars.reduced)effect.animate([{transform:'scale(.4)',opacity:0},{transform:'scale(1.4)',opacity:1},{transform:'scale(1)'}],900);
+        if(!store.state.stars.reduced)portrait.animate([{filter:'brightness(.6)'},{filter:'brightness(1.7)',transform:'scale(1.08)'},{filter:'none'}],1500);
+        setTimeout(()=>preview.close(),3000);
+      };
+      node.querySelector('.result-copy').append(btn);
+    });
     if (lastBannerType === 'bond') {
       $('#againBtn').textContent = count > 1 ? `다시 ${count}회 · 인연 ${(count * 300).toLocaleString('ko-KR')}` : '다시 1회 · 인연 300';
     } else {

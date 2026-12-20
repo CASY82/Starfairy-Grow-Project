@@ -18,9 +18,11 @@ import { initMenuView, refreshMenuView } from './views/menuView.js';
 import { initCinematic } from './views/cinematic.js';
 import { initIdleSystemsView, refreshIdleSystemsView } from './views/idleSystemsView.js';
 
+import {initStarlight} from './views/starlightView.js';
 const store = new GameStore();
 const audio = new SoundManager();
 const toast = createToast();
+const stars=initStarlight(store,audio,navigateTo,refreshAll,toast);
 initConfirmAction();
 
 let lastTutorialState = { step: store.state.tutorial.step, completed: store.state.tutorial.completed };
@@ -36,6 +38,7 @@ function checkTutorialProgress() {
 }
 
 function refreshAll() {
+  stars.draw();
   $('#goldCount').textContent = formatUnit(store.state.gold);
   $('#gemCount').textContent = formatUnit(store.state.gems);
   $('#accountLevelText').textContent = `LV. ${store.state.account.level} · ${store.accountExpPercent()}%`;
@@ -166,6 +169,7 @@ function startBattleTimer() {
   const interval = BATTLE_TICK_MS[store.state.battleSpeed] ?? 800;
   battleTimer = setInterval(() => {
     if (!document.hidden) {
+      if (stars.tick() || document.getElementById("starDialog").open) return;
       if (store.contentBattle) {
         store.tickContentBattle();
         refreshContentArena(store);

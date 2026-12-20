@@ -1063,7 +1063,7 @@
     .exchange-row button { min-height: 52px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 12px; background: #302b5a; color: inherit; font-size: 9px; font-weight: 800; cursor: pointer; }
   </style>
   <link rel="stylesheet" href="src/styles/content.css">
-</head>
+<link rel="stylesheet" href="src/styles/starlight.css"></head>
 <body>
   <aside class="desktop-note" aria-hidden="true">
     <div class="brand-mark">✦</div>
@@ -1086,7 +1086,7 @@
     <main class="pages">
       <section class="page placeholder-page" data-page="village">
         <div class="placeholder-hero"><small>STARDUST VILLAGE</small><h2>마을에 별빛이<br>돌아오고 있어요</h2><p id="idleCapText">방치 보상을 모아 천문대를 복구하고 더 먼 별의 길을 열어 보세요.</p></div>
-        <div id="cxVillage" class="content-expansion"></div>
+        <div class="starBar" id="starHome"></div><div id="cxVillage" class="content-expansion"></div>
         <div id="idleSystemPanel"></div>
         <div id="dispatchPanel"></div>
         <div class="quest-list" id="buildingList" aria-label="마을 건물 목록"></div>
@@ -1119,13 +1119,14 @@
         </div>
 
         <div class="segment-panel active" data-segment-panel="path">
+          <div class="starBar"><strong id="starHud"></strong><button class="starBtn" id="starPanel">별빛 기록</button><span id="starEvent"></span></div>
           <article class="battle-arena" id="battleArena" aria-label="자동 전투 화면">
             <div class="stage-row"><span id="stageRowLabel">별의 길 · 50 STAGES</span><strong><span id="stagePrefixLabel">STAGE </span><span id="battleStage">18 / 50</span></strong><span id="speedLabel">×1 SPEED</span></div>
             <div class="battle-scene" id="battleScene" style="--battle-bg:url('assets/images/backgrounds/푸른달_습지.jpg')">
               <div class="battle-bg" id="battleBackground" aria-hidden="true"></div>
               <div class="battle-ground" aria-hidden="true"></div>
               <div class="party" id="partyRow" aria-label="자동 공격 파티"></div>
-              <div class="enemy-zone"><div class="enemy-name" id="enemyName">달빛 웅덩이</div><div class="enemy" id="enemySprite"><img src="assets/images/monsters/습지_달개구리.png" alt="달빛 웅덩이" draggable="false"></div></div>
+              <span hidden id="starGold">🪙 황금 몬스터</span><div class="enemy-zone"><div class="enemy-name" id="enemyName">달빛 웅덩이</div><div class="enemy" id="enemySprite"><img src="assets/images/monsters/습지_달개구리.png" alt="달빛 웅덩이" draggable="false"></div></div>
               <canvas class="battle-vfx-canvas" id="battleVfxCanvas" aria-hidden="true"></canvas>
               <div class="battle-impact" aria-hidden="true"></div>
               <div class="travel-copy" id="travelCopy">NEXT AREA</div>
@@ -1188,7 +1189,7 @@
 
       <section class="page summon-page active" data-page="summon">
         <div class="page-title"><h2>정령 소환</h2><button class="icon-btn" id="settingsBtn" aria-label="소환 설정">⚙</button></div>
-        <div class="banner-tabs"><button class="banner-tab active" data-banner="pickup">달빛 픽업</button><button class="banner-tab" id="normalBanner" data-banner="normal">일반 소환</button></div>
+        <small id="starOdds"></small><div class="banner-tabs"><button class="banner-tab active" data-banner="pickup">달빛 픽업</button><button class="banner-tab" id="normalBanner" data-banner="normal">일반 소환</button></div>
 
         <article class="summon-banner">
           <img class="banner-art" src="assets/images/루나리아.gif" alt="별의 문을 여는 전설 정령 루나리아">
@@ -1225,7 +1226,7 @@
       </section>
 
       <section class="page placeholder-page" data-page="menu">
-        <div id="cxJournal" class="content-expansion"></div>
+        <button class="starBtn" id="starMenu">✦ 별빛 실험실 · 보스 비교 전투</button><div id="cxJournal" class="content-expansion"></div>
         <div class="placeholder-hero"><small>STARGAZER MENU</small><h2>별지기의<br>기록</h2><p>도감, 업적, 우편함과 게임 설정을 확인할 수 있습니다.</p></div>
         <section class="system-card">
           <h3>프로필</h3>
@@ -1388,7 +1389,7 @@
       <div id="defeatContent" style="text-align:center;padding:10px 4px"></div>
       <div class="result-actions">
         <button class="again-btn" id="defeatGrowthBtn">정령 성장으로 이동</button>
-        <button class="confirm-btn" id="defeatConfirmBtn">확인</button>
+        <button class="starBtn" id="starDefeat">편성 비교</button><button class="confirm-btn" id="defeatConfirmBtn">확인</button>
       </div>
     </div>
   </div>
@@ -1411,11 +1412,29 @@
     <div class="results-panel">
       <div class="results-title"><small>SUMMON COMPLETE</small><h2 id="resultsHeading">소환 결과</h2></div>
       <div class="result-summary" id="resultSummary"></div>
-      <div class="result-grid" id="resultGrid"></div>
+      <button class="starBtn" id="starToParty">편성으로 이동</button><div class="result-grid" id="resultGrid"></div>
       <div class="result-actions"><button class="again-btn" id="againBtn">다시 소환</button><button class="confirm-btn" id="confirmBtn">확인</button></div>
     </div>
   </div>
 
-  <script type="module" src="src/app.js"></script>
+  <dialog id="starDialog" aria-label="별빛 실험실">
+  <div class="starHead"><b>✦ 별빛 실험실</b><button id="starClose">닫기</button></div>
+  <p>쉬움 10 · 버블, 애쉬, 클로버 대여 · 보상 없음</p>
+  <div id="starArena" hidden><img id="starEnemy" alt="도전 상대"><progress id="starHP" max="100" value="100"></progress><div id="starCombat"></div><b id="starLog"></b></div>
+  <div id="starMsg" role="status"></div>
+  <button id="starClassic">기존판 도전</button><button id="starCombo">개선판 도전</button>
+  <p>개선판은 적 HP 60%부터 강공을 예고해요. 방어 우선은 버블과 애쉬의 궁극기를 아껴 반격합니다.</p>
+  <button id="starMode"></button><button id="starHold"></button><button id="starMotion"></button><button id="starTriple"></button>
+  <h3>순찰과 발견</h3><button id="starPatrol"></button><button id="starBoxes"></button>
+  <div id="starLoot" role="status"></div><button id="starGrow">정령 성장으로</button>
+  <p id="starRegions"></p><button id="starShadow">별을 삼킨 그림자 · 내 파티</button>
+  <p>황금 몬스터를 세 지역에서 처치하면 관문이 열려요. 매일 첫 상자 3개에 별가루가 들어 있어요.</p>
+  <h3>편성 연구</h3><p id="starReserve"></p>
+  <button id="starRelay">두 팀 미리 편성</button><button id="starSuggest">추천 미리보기</button><button id="starUndo" hidden>편성 복원</button>
+  <p id="starPreview"></p><button hidden id="starApply">편성 적용</button>
+  <h3>정령 일지</h3><p id="starDiary"></p>
+  <div id="starCut"><img src="assets/images/버블SD.png" alt="">증기 참격<img src="assets/images/애쉬SD.png" alt=""></div>
+</dialog>
+<script type="module" src="src/app.js"></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import { starlight, victory, hunt, startAction, breakShell, record } from './starlight.js';
 // 게임 진행 상태 + 규칙 전체(가챠/전투/정령 성장/파티 편성/마을/던전/미션/저장)를 캡슐화한 도메인 모델.
 // unimplemented-features-design-spec.md §01~11을 이식했다. 기존 검증된 수치(가챠 확률·천장·
 // 성급 배율·합치기 비용·재화 강화 상한)는 절대 바꾸지 않는다.
@@ -167,6 +168,7 @@ const INITIAL_BATTLE = {
 function cloneInitialState() {
   return {
     content: newContentState(),
+    stars: starlight(),
     gems: 10000000n, // 테스트 빌드용: 소환을 넉넉히 테스트할 수 있게 높게 잡음
     gold: 3000000n,
     pity: 0,
@@ -339,10 +341,12 @@ export default class GameStore {
     const data = this.#migrateLegacy(rawData);
     const base = cloneInitialState();
     const s = data.state || {};
+    this.#demo=null;
     this.#state = {
       ...base,
       ...s,
       content: normalizeContentState(s.content),
+      stars: starlight(s.stars),
       materials: { ...base.materials, ...(s.materials || {}) },
       account: { ...base.account, ...(s.account || {}) },
       heroes: { ...base.heroes, ...(s.heroes || {}) },
@@ -487,6 +491,7 @@ export default class GameStore {
   }
 
   resetGame() {
+    this.#demo=null;
     this.#state = cloneInitialState();
     this.#state.tutorial = { completed: true, step: 2 }; // 신규: 튜토리얼 재생 금지(§3-5)
     this.#battle = { ...INITIAL_BATTLE, ultimateCooldowns: [...INITIAL_BATTLE.ultimateCooldowns] };
@@ -794,6 +799,7 @@ export default class GameStore {
   }
 
   #resetBattleEffects(b) {
+    delete b.shell;
     const roles = (b.combat?.party || this.#state.party).filter(Boolean).map(slot => heroRoleOf(slot.name));
     const supports = roles.filter(role => role === '지원').length;
     const guardians = roles.filter(role => role === '수호').length;
@@ -907,12 +913,15 @@ export default class GameStore {
     const earnedReward = b.reward;
     this.#state.gold += earnedReward;
     const previousStage = b.stage;
+    victory(this.#state, previousStage);
+    if (this.#state.stars.retry === previousStage) record(this.#state,'retry',previousStage+'단계 재도전 성공');
     this.#state.materials.wood += Math.round((8 + previousStage * 2) * (1 + 0.05 * (bld.lumbermill - 1)));
     this.#state.materials.stone += Math.round((5 + previousStage) * (1 + 0.05 * (bld.quarry - 1)));
     this.#state.materials.starPowder += 6 + previousStage * 3;
     if (previousStage % 5 === 0) this.#state.materials.starDew += previousStage % 10 === 0 ? 12 : 4;
     if (previousStage % 10 === 0) this.#state.materials.starIron += Math.round(5 * (1 + 0.03 * (bld.forge - 1)));
 
+    if(previousStage===10 && b.maxStageCleared<10) this.#markActive();
     if (previousStage > b.maxStageCleared) b.maxStageCleared = previousStage; // 기존 그대로(전역 누적 최고 기록)
     const tp = this.#state.tierProgress[this.#state.difficultyTier];
     if (previousStage > tp.maxStageCleared) tp.maxStageCleared = previousStage; // 신규: 티어별 최고 기록
@@ -973,6 +982,7 @@ export default class GameStore {
       if (resist > 0) bonus = (bonus * 1000n) / BigInt(Math.round(resist));
     }
     bonus = bonus * BigInt(b.resist?.[ROLE_STAT_WEIGHTS[heroRoleOf(heroName)]?.damage] ?? 1000) / 1000n;
+    if (b.shell?.weak && bonus>0n) { bonus=bonus*115n/100n; b.shell.weak--; }
     b.enemyHp -= bonus;
     let healed = 0n, shielded = 0n;
     const healWanted = (b.partyMaxHp * BigInt(scaled(spec.heal))) / 1000n;
@@ -1012,7 +1022,8 @@ export default class GameStore {
     }
     if (spec.reflectPct) b.reflectPct = Math.max(b.reflectPct || 0, scaled(spec.reflectPct));
     b.ultimateCooldowns[slotIndex] = ULTIMATE_COOLDOWN_TICKS - (b.relics?.cooldown || 0);
-    return { slotIndex, heroName, kind: spec.kind, bonus, healed, shielded, reflected: 0n, buffPct: scaled(spec.buffPct), weakenPct: scaled(spec.weakenPct) };
+    const triple = b===this.#battle && heroName==='애쉬' && hero.level>=30 && this.#state.stars.triple;
+    return { slotIndex, heroName, triple, kind: spec.kind, bonus, healed, shielded, reflected: 0n, buffPct: scaled(spec.buffPct), weakenPct: scaled(spec.weakenPct) };
   }
 
   /** 궁극기 바에서 준비된(쿨타임 0 이하) 정령의 초상화를 직접 탭해 그 정령의 궁극기를 쏜다. */
@@ -1176,15 +1187,25 @@ export default class GameStore {
     if (b.healBudget === undefined) this.#resetBattleEffects(b);
     const party = b.combat?.party || this.#state.party;
     const partySize = party.length;
-    const critical = Math.random() < 0.18;
-    const variance = BigInt(90 + Math.floor(Math.random() * 21));
+    const stars = b === this.#battle ? this.#state.stars : b.trialStars;
+    const action = stars && startAction(stars,b,party);
+    const events = [];
+    const ultimatesFired = [];
+    const shell = action?.shell;
+    if (shell?.left===3) events.push('강공 예고');
+    const random = b.practiceSeed === undefined ? Math.random : () => {
+      b.practiceSeed = (1664525*b.practiceSeed+1013904223)>>>0;
+      return b.practiceSeed/4294967296;
+    };
+    const critical = random() < 0.18;
+    const variance = BigInt(90 + Math.floor(random() * 21));
     let attackerIndex = b.partyIndex % partySize;
     for (let k = 0; k < partySize && !party[attackerIndex]; k += 1) attackerIndex = (attackerIndex + 1) % partySize;
     b.partyIndex = attackerIndex + 1;
     const role = heroRoleOf(party[attackerIndex]?.name);
     let damage = 0n, healed = 0n, reflected = 0n;
     if (role === '지원') {
-      const wanted = (b.partyMaxHp * BigInt(SUPPORT_TICK_HEAL)) / 1000n;
+      const wanted = b.partyMaxHp * BigInt(SUPPORT_TICK_HEAL) * (action?.burst ? 3n : 2n) / 2000n;
       const available = wanted < b.healBudget ? wanted : b.healBudget;
       healed = available < b.partyMaxHp - b.partyHp ? available : b.partyMaxHp - b.partyHp;
       b.healBudget -= available; b.partyHp += healed;
@@ -1195,16 +1216,29 @@ export default class GameStore {
       damage = (damage * variance) / 100n;
       if (critical) damage *= 2n;
       if (b.buffTicks > 0) damage = (damage * BigInt(1000 + b.buffPct)) / 1000n;
+      if(action?.burst) damage+=damage/2n;
+      if(shell?.weak && damage>0n){damage=damage*115n/100n; shell.weak--;}
       b.enemyHp -= damage;
     }
     if (b.dot?.ticks > 0) { b.enemyHp -= b.dot.perTick; b.dot.ticks -= 1; if (!b.dot.ticks) b.dot = null; }
     if (b.hot?.ticks > 0) { const amount = b.hot.perTick < b.partyMaxHp - b.partyHp ? b.hot.perTick : b.partyMaxHp - b.partyHp; b.partyHp += amount; healed += amount; b.hot.ticks -= 1; if (!b.hot.ticks) b.hot = null; }
 
     const enemyAttackPerTick = b.enemyMaxHp / 6000n;
-    const incomingVariance = BigInt(90 + Math.floor(Math.random() * 21));
+    const incomingVariance = BigInt(90 + Math.floor(random() * 21));
     let incoming = (enemyAttackPerTick * incomingVariance) / 100n;
     incoming = incoming * BigInt(1000 - (b.relics?.guard || 0)) / 1000n;
     if (b.weakenTicks > 0) incoming = (incoming * BigInt(1000 - b.weakenPct)) / 1000n;
+    if (stars?.golden) events.push(hunt(stars));
+    if (stars?.turns) { if(action.burst) events.push('피버 추가타'); stars.turns--; }
+    const warning = shell?.left>0 && b.enemyHp>0n;
+    if(warning && breakShell(b,false)) events.push('갑각 파괴');
+    const heavy = warning && shell.left===1;
+    const counter = heavy && stars.guard && action.ready && b.shieldBudget>0n;
+    if (heavy) {
+      incoming+=b.partyMaxHp/12n;
+      if(counter) ultimatesFired.push(this.#fireUltimate(b,action.g));
+      events.push('강공');
+    }
     let absorbed = 0n;
     if (b.shield > 0n) { absorbed = incoming < b.shield ? incoming : b.shield; b.shield -= absorbed; incoming -= absorbed; }
     if (absorbed > 0n && b.reflectPct > 0) { reflected = (absorbed * BigInt(b.reflectPct)) / 1000n; b.enemyHp -= reflected; }
@@ -1216,18 +1250,29 @@ export default class GameStore {
     // 파티 5슬롯이 각자 자기 쿨타임으로 돌아가며 궁극기를 쏜다(자동 모드는 준비되는 즉시,
     // 수동 모드는 준비 후 ULTIMATE_MANUAL_GRACE_TICKS틱 동안 플레이어의 탭을 기다렸다가 그래도
     // 안 누르면 자동 발동). 한 틱에 여러 슬롯이 동시에 준비될 수도 있어 배열로 모은다.
-    const ultimatesFired = [];
+    if(counter && absorbed>0n && b.partyHp>0n && b.enemyHp>0n) {
+      const hit=this.#fireUltimate(b,action.a);
+      b.enemyHp-=hit.bonus/4n;
+      hit.bonus+=hit.bonus/4n;
+      ultimatesFired.push(hit);
+      breakShell(b,true);
+      events.push('증기 참격 · 갑각 파괴');
+    }
     if ((b.combat?.ultimate ?? this.#state.unlocked.ultimate) && b.ultimateCooldowns) {
       const cds = b.ultimateCooldowns;
       for (let i = 0; i < cds.length; i++) cds[i] -= 1;
       for (let i = 0; i < cds.length; i++) {
         if (cds[i] > 0 || !party[i]) continue;
+        if (stars?.guard && b.shieldBudget>0n && b.stage===10 && (!shell || shell.left>1) && action.a>=0 && action.g>=0 && [action.a,action.g].includes(i)) continue;
         if ((b.combat?.ultimateMode ?? this.#state.ultimateMode) === 'auto' || cds[i] <= -ULTIMATE_MANUAL_GRACE_TICKS) {
           ultimatesFired.push(this.#fireUltimate(b, i));
         }
       }
     }
-    return { damage, healed, absorbed, reflected, critical, attackerIndex, incoming, damageType: ROLE_STAT_WEIGHTS[role]?.damage, ultimatesFired };
+    if (shell?.left && !heavy && breakShell(b,false)) events.push('갑각 파괴');
+    if (shell?.left) shell.left--;
+    if (stars?.triple && ultimatesFired.some(u=>u.heroName==='애쉬') && this.#state.heroes['애쉬']?.level>=30) events.push('각성 · 삼연참');
+    return { events, damage, healed, absorbed, reflected, critical, attackerIndex, incoming, damageType: ROLE_STAT_WEIGHTS[role]?.damage, ultimatesFired };
   }
 
   /** 0.8초(또는 2배속 시 0.4초) 전투 틱. */
@@ -1237,8 +1282,63 @@ export default class GameStore {
     let killResult = null;
     let defeatInfo = null;
     if (this.#battle.enemyHp <= 0n) killResult = this.#nextEnemy();
-    else if (this.#battle.partyHp <= 0n) defeatInfo = this.#handleDefeat();
+    else if (this.#battle.partyHp <= 0n) {this.#state.stars.retry=this.#battle.stage;
+      this.#state.stars.lastLong=this.#battle.elapsedMs>=30000 && this.#battle.enemyHp*2n>=this.#battle.enemyMaxHp;
+      defeatInfo = this.#handleDefeat();}
     return { ...result, killed: !!killResult, killResult, defeated: !!defeatInfo, defeatInfo };
+  }
+
+  claimStars(kind) {
+    const f=this.#state.stars;
+    const before={...f};
+    let amount=0;
+    if(kind==='patrol' && !f.claimed && f.minutes){
+      f.claimed=true; amount=f.minutes*3;
+    } else if(kind==='boxes'){
+      amount=f.boxes.reduce((n,b)=>n+b.amount,0);
+      f.boxes=[];
+    }
+    if(!amount) return 0;
+    this.#state.materials.starPowder+=amount;
+    if(!this.saveGame().ok){
+      Object.assign(f,before); this.#state.materials.starPowder-=amount; return 0;
+    }
+    return amount;
+  }
+
+  #demo=null;
+  get demo(){return this.#demo;}
+  beginDemo(mode, guard=true){
+    if(this.#contentBattle || this.#subBattle || !['classic','combo','shadow'].includes(mode)) return false;
+    const shadow=mode==='shadow';
+    if(shadow && (this.#state.stars.regions.length<3 || !this.hasFormedParty())) return false;
+    const party=shadow?this.#state.party:['버블','애쉬','클로버'].map((name,i)=>({name,row:i<2?'front':'back'}));
+    const combat=this.#captureContentParty(party,10,!shadow);
+    const hp=shadow?this.#statsAtStage(30).hp:combat.attack*42n;
+    const b={mode,stage:10,combat,partyHp:combat.partyMaxHp,partyMaxHp:combat.partyMaxHp,
+      enemyHp:hp,enemyMaxHp:hp,partyIndex:0,elapsedMs:0,ultimateCooldowns:party.map(()=>0)};
+    if(!shadow)b.practiceSeed=42;
+    if(mode!=='classic') b.trialStars=starlight({guard});
+    this.#resetBattleEffects(b);
+    this.#demo=b;
+    return true;
+  }
+
+  stopDemo(){this.#demo=null;}
+  stepDemo(){
+    const b=this.#demo;
+    if(!b) return null;
+    const result=this.#tickBattleState(b);
+    if(b.enemyHp<=0n || b.partyHp<=0n || b.elapsedMs>=180000){
+      result.end=b.enemyHp<=0n?'승리':'종료';
+      if(b.mode==='shadow' && b.enemyHp<=0n){
+        this.#state.stars.lamp=true;
+        record(this.#state,'lamp','별을 삼킨 그림자 격파 · 별자리 등불');
+        this.saveGame();
+      }
+      this.stopDemo();
+    }
+    return result;
   }
 
   upgradeCapForStage() {
@@ -1277,6 +1377,13 @@ export default class GameStore {
   }
 
   // -------------------------------------------------------------- 파티 편성
+  growthSummary(name) {
+    const attack=this.effectiveAttack();
+    return {power:this.heroPower(name),hits:attack>0n?(this.#battle.enemyHp+attack-1n)/attack:0n};
+  }
+
+  heroPower(name){return Math.round(this.#heroPower(name)*100);}
+
   #heroPower(name) {
     const hero = this.#state.heroes[name];
     if (!hero) return 0;
@@ -1339,7 +1446,7 @@ export default class GameStore {
     return { ok: true };
   }
 
-  autoFormGrowth() {
+  autoFormGrowth(preview=false) {
     const owned = Object.keys(this.#state.heroes);
     const ranked = owned
       .map(n => ({ name: n, invest: this.#state.heroes[n].level * this.#state.heroes[n].star }))
@@ -1347,6 +1454,7 @@ export default class GameStore {
       .slice(0, 5)
       .map(h => h.name);
     if (ranked.length === 0) return { ok: false };
+    if(preview) return this.#autoAssignRows(ranked);
     this.#state.party = this.#autoAssignRows(ranked);
     this.recomputePartyStats();
     this.#advanceTutorial(); // 신규
@@ -1805,7 +1913,21 @@ export default class GameStore {
 
   prepareIdleReward(now = Date.now()) {
     const idle = this.#state.idle;
-    if (idle.pending || this.#battle.maxStageCleared < 10) return idle.pending;
+    if (idle.pending) return idle.pending;
+    if (this.#battle.maxStageCleared < 10) {
+      const f=this.#state.stars;
+      if (!this.#battle.maxStageCleared || f.claimed) return null;
+      const start=Math.max(idle.startedAt,idle.maxSeenAt||0);
+      const minutes=Math.floor((now-start)/MINUTE_MS);
+      if(minutes>=1){
+        f.minutes=Math.min(30,f.minutes+minutes);
+        record(this.#state,'patrol','첫 순찰 · 별바람 초원');
+        this.#markActive(now);
+        try {localStorage.setItem(SAVE_KEY,this.exportSaveText());}
+        catch {return {error:'save-failed'};}
+      }
+      return null;
+    }
     const last = Number(idle.startedAt || idle.lastActiveAt || now);
     const maxSeen = Number(idle.maxSeenAt || last);
     if (!Number.isFinite(last) || now < last || now < maxSeen) {

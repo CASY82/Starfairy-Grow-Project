@@ -5,6 +5,10 @@ import { RELICS, LESSONS, LOAN_HEROES, EPISODES, PROLOGUE, CHAPTERS, DISCOVERIES
 const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 let selectedLesson = LESSONS[0].id;
 let loan = LOAN_HEROES.map((name, i) => ({ name: i < 3 ? name : '', row: i < 2 ? 'front' : 'back' }));
+window.addEventListener('relay-preview',({detail})=>{
+  previousSignature = '';
+  relay=Array.from({length:10},(_,i)=>({name:detail[i]||'',row:i%5<2?'front':'back'}));
+});
 let relay = Array.from({ length: 10 }, (_, i) => ({ name: '', row: i % 5 < 2 ? 'front' : 'back' }));
 let reader = null, previousSignature = '', villageDirty = false;
 const button = (label, action, id = '', disabled = false) => `<button data-cx="${action}" data-id="${esc(id)}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;

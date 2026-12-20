@@ -175,7 +175,13 @@ function queueUltimateCast(store, fired, queueIndex = 0) {
 
   const hitDelay = (ULT_HIT_BASE_MS[store.state.battleSpeed] ?? ULT_HIT_BASE_MS[1]) + queueIndex * 120;
   presentationTimeout(() => {
-    if (fired.bonus > 0n) spawnDamage(fired.bonus, false, 'ult');
+    if (fired.triple && !store.state.stars.reduced) {
+      const part=fired.bonus/3n;
+      for(let i=0;i<3;i++) presentationTimeout(()=>{
+        spawnDamage(i===2?fired.bonus-2n*part:part,false,'ult');
+        enemy.animate([{filter:'brightness(1.6) sepia(1)'},{filter:'none'}],110);
+      },i*110);
+    } else if (fired.bonus > 0n) spawnDamage(fired.bonus, false, 'ult');
     if (fired.healed > 0n) spawnDamage(fired.healed, false, 'heal');
     if (fired.shielded > 0n) spawnDamage(fired.shielded, false, 'shield');
     if (fired.reflected > 0n) spawnDamage(fired.reflected, false, 'reflect');
@@ -409,6 +415,7 @@ export function tickAdventure(store, toast) {
     return;
   }
   const result = store.performAutoAttack();
+  if(result) window.dispatchEvent(new CustomEvent('star-hit',{detail:result}));
   if (!result) { refreshAdventureView(store); return; } // 방어: 위 게이트를 우회해 도달해도 안전
   const enemySprite = $('#enemySprite');
   const attacker = $(`.unit[data-slot-index="${result.attackerIndex}"]`);

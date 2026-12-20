@@ -44,6 +44,12 @@ export function initGrowthView(context) {
     const action = event.target.closest('button[data-action]')?.dataset.action;
     if (!action) return;
     if (action === 'close-detail') { closeHeroDetail(); return; }
+    const before=store.growthSummary(name);
+    const change=()=>{
+      const after=store.growthSummary(name);
+      return ' · 전투력 지수 '+before.power+' → '+after.power+
+        (before.hits && store.state.party.some(x=>x?.name===name)?' · 예상 '+before.hits+' → '+after.hits+'타':'');
+    };
     if (action === 'level-up') {
       const result = store.levelUpHero(name);
       if (!result.ok) {
@@ -51,11 +57,11 @@ export function initGrowthView(context) {
         else if (result.reason === 'starPowder') toast.show(`별가루가 ${result.shortfall}개 부족해요.`);
         else toast.show(`골드가 ${formatUnit(result.shortfall)} 부족해요.`);
       } else {
-        toast.show(`${name} Lv.${result.level}`);
+        toast.show(`${name} Lv.${result.level}`+change());
       }
     } else if (action === 'level-up-bulk') {
       const result = store.bulkLevelUpHero(name);
-      if (result.ok) toast.show(`${name} Lv.${result.from} → Lv.${result.to} · ${result.count}회 레벨업`);
+      if (result.ok) toast.show(`${name} Lv.${result.from} → Lv.${result.to} · ${result.count}회 레벨업`+change());
     } else if (action === 'merge') {
       const result = store.mergeHeroNamed(name);
       if (!result.ok) {

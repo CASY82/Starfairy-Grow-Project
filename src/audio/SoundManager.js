@@ -28,6 +28,20 @@ export default class SoundManager {
     osc.stop(context.currentTime + start + duration);
   }
 
+  #battleAudio;
+  combatSound(kind) {
+    if (!this.#enabled) return;
+    const ac=this.#battleAudio ??= this.#context();
+    if (!ac || ac.state!=='running') return;
+    if(kind==='drum'){
+      this.#tone(ac,88,0,.19,.07);
+      this.#tone(ac,70,.24,.22,.07);
+    }else if(kind==='break'){
+      this.#tone(ac,880,0,.12,.035,'triangle');
+      this.#tone(ac,1320,.06,.18,.035);
+    }else this.#tone(ac,155,0,.07,.014,'triangle');
+  }
+
   playSoft(rarity) {
     const ac = this.#context();
     if (!ac) return;
