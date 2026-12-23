@@ -2,9 +2,10 @@ import { $ } from '../dom/dom.js';
 import { confirmAction } from '../dom/confirm.js';
 import { formatUnit } from '../domain/units.js';
 import { heroSdImagePath, heroImagePath, weaponImagePath, RARITY_COLOR, rarityLabel, heroRarityOf, heroElementOf, heroRoleOf } from '../domain/heroCatalog.js';
+import { AWAKEN_TOWER_FLOOR, AWAKEN_COOLDOWN_CUT } from '../domain/progression.js';
+import { boardSection, handleBoardAction } from './boardView.js';
 import { flushPendingDefeat } from './adventureView.js';
 
-const STAR_MULTIPLIER_TEXT = [0, 1, 2, 4, 10, 35, 170]; // GameStore.js STAR_MULTIPLIERS와 값을 맞춘 표시 전용 사본
 const WEAPON_STAR_TEXT = [0, 1.0, 1.1, 1.22, 1.36, 1.52];
 const BOND_STORY = {
   1: '"이 여정에 함께해줘서 고마워요."',
@@ -18,11 +19,17 @@ let sortMode = 'power';
 let openHeroName = null;
 let deps = null;
 
-function heroPower(store, name) {
+const heroPower = (store, name) => store.heroPower(name) / 100;
+
+function awakeningNotes(store, name) {
   const hero = store.state.heroes[name];
-  if (!hero) return 0;
-  const budget = { legendary: 105, epic: 100, rare: 94, magic: 88, common: 82 }[heroRarityOf(name)] || 82;
-  return budget * STAR_MULTIPLIER_TEXT[hero.star] * (1 + 0.01 * (hero.level - 1));
+  const info = store.weaponInfoFor(name);
+  const line = (star, on, text) => `<p class="pg-note${on ? ' on' : ''}">${on ? '✦' : '☆'} ★${star} 각성 · ${text}</p>`;
+  return `
+    ${info.capped ? '<p class="pg-note">무기 능력치가 상한(일반 +18% · 정예 +12% · 보스 +8%)에 도달했어요. 이후 승급은 각성을 열어 줍니다.</p>' : ''}
+    ${line(3, info.cooldownCut, `궁극기 준비 ${AWAKEN_COOLDOWN_CUT}행동 단축`)}
+    ${line(5, info.awakened, info.effect || '고유 각성은 다음 업데이트에서 추가됩니다.')}
+    ${!info.unlocked && hero.weaponStar >= 3 ? `<p class="pg-note">🔒 별자리 탑 ${AWAKEN_TOWER_FLOOR}층을 클리어하면 각성이 켜져요.</p>` : ''}`;
 }
 
 export function initGrowthView(context) {
@@ -41,7 +48,8 @@ export function initGrowthView(context) {
   $('#heroDetailContent').addEventListener('click', async event => {
     const name = openHeroName;
     if (!name) return;
-    const action = event.target.closest('button[data-action]')?.dataset.action;
+    const button = event.target.closest('button[data-action]');
+    const action = button?.dataset.action;
     if (!action) return;
     if (action === 'close-detail') { closeHeroDetail(); return; }
     const before=store.growthSummary(name);
@@ -50,7 +58,10 @@ export function initGrowthView(context) {
       return ' · 전투력 지수 '+before.power+' → '+after.power+
         (before.hits && store.state.party.some(x=>x?.name===name)?' · 예상 '+before.hits+' → '+after.hits+'타':'');
     };
-    if (action === 'level-up') {
+    const boardMessage = handleBoardAction(store, name, button);
+    if (boardMessage) {
+      toast.show(boardMessage);
+    } else if (action === 'level-up') {
       const result = store.levelUpHero(name);
       if (!result.ok) {
         if (result.reason === 'cap') toast.show(`정령 레벨은 계정 레벨과 연동됩니다 · 지금은 Lv.${formatUnit(result.cap)}까지.`);
@@ -185,6 +196,8 @@ function renderHeroDetail() {
       </div>
     </div>
 
+    ${boardSection(store, name)}
+
     <div class="hero-detail-section">
       <h4>합치기</h4>
       <div class="hero-detail-row">
@@ -226,6 +239,7 @@ function renderHeroDetail() {
           <button class="bulk-action-btn" data-action="weapon-promote-bulk" ${!bulkPromote.ok ? 'disabled' : ''}>일괄 승급</button>
         </div>
       </div>
+      ${awakeningNotes(store, name)}
     </div>
   `;
 }
@@ -245,7 +259,7 @@ export function refreshGrowthView(store) {
     const color = RARITY_COLOR[heroRarityOf(name)];
     return `<div class="growth-item" data-name="${name}">
       <img src="${heroSdImagePath(name)}" alt="${name}" style="border:1px solid ${color}">
-      <div><strong>${name}</strong><span>Lv.${formatUnit(hero.level)} · ★${hero.star} · 전투력 ${Math.round(heroPower(store, name) * 100) / 100}</span></div>
+      <div><strong>${name}</strong><span>Lv.${formatUnit(hero.level)} · ★${hero.star}${hero.board ? ` · 별자리 ${hero.board}` : ''} · 전투력 ${heroPower(store, name)}</span></div>
     </div>`;
   }).join('') || '<p style="color:var(--muted);font-size:11px;margin-top:10px">아직 보유한 정령이 없습니다. 소환 탭에서 정령을 얻어보세요.</p>';
 

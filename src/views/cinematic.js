@@ -177,6 +177,7 @@ export function initCinematic({ store, audio, toast, onDone }) {
     $('#resultSummary').innerHTML = count >= 10 ? rarityCountSummary(currentResults) : '';
     const fresh=currentResults.filter(x=>x.isNew);
     if(fresh.length) $('#resultSummary').append(' · 신규 '+fresh.map(x=>x.name).join(' · '));
+    $('#resultSummary').append(` · 별 합계 ${store.resonance().total}${fresh.length ? ` (+${fresh.length})` : ''}`);
     resultGrid.innerHTML = currentResults.map((item, index) => {
       const info=store.mergeInfoFor(item.name);
       const duplicate=info.maxed?'최대 성급 · 기억의 별':'다음 성급까지 '+Math.max(0,info.cost-info.pool)+'조각'+(info.needOwnShard && !info.ownShards?' · 전용 필요':'');

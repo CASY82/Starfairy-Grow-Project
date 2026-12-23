@@ -29,7 +29,7 @@ function openProfileEdit(store) {
 const DAILY_LABEL = {
   stageClears: '스테이지 5회 처치',
   heroLevelUp: '정령 레벨업 1회',
-  summonOnce: '소환 1회 이상'
+  powderSpend: '별가루 1,000개 사용'
 };
 const WEEKLY_LABEL = {
   stageClears: '이번 주 스테이지 100회 처치',
@@ -99,7 +99,7 @@ export function initMenuView({ store, toast, onChange }) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'starlight-save-v5.json';
+    link.download = 'starlight-save-v7.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.show('저장 파일을 내보냈습니다.');
