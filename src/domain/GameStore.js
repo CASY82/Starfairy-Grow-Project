@@ -7,32 +7,31 @@ import {
   heroRarityOf, heroRoleOf, heroElementOf, chapterOfStage, HERO_ULTIMATE_SPEC
 } from './heroCatalog.js';
 import { roleCompletionMultiplier, heroElementMultiplier } from './combatFormulas.js';
+import {
+  DIFFICULTY_TIERS, BOARD_UNLOCK_STAGE, BOARD_MAX, BOARD_TRAIT_RESET_COST, boardMultiplier, boardCostAt, traitPower,
+  resonanceOf, RESONANCE_REWARDS, MUTATIONS, MUTATION_GAIN_PERCENT, ENGRAVE_GEMS, mutationSegment, normalizeMutations,
+  AWAKENINGS, AWAKEN_TOWER_FLOOR, AWAKEN_COOLDOWN_CUT
+} from './progression.js';
 
 import { RELICS, relicEffects, LESSONS, LOAN_HEROES, EPISODES, DISCOVERIES, WEEKLY_RULES, lessonSatisfied, newContentState, normalizeContentState } from './contentCatalog.js';
 
-const SAVE_VERSION = 6;
+const SAVE_VERSION = 7;
 const SAVE_KEY = 'starlight-spirit-product-v1';
 
 export const DAILY_MISSION_REWARD_LABEL = Object.freeze({
-  stageClears: '🪙 골드 200,000 · 계정 EXP 50',
-  heroLevelUp: '🪙 골드 200,000 · 계정 EXP 50 · ✨ 별가루 30',
-  summonOnce: '🪙 골드 200,000 · 계정 EXP 50 · 💎 보석 20'
+  stageClears: '🪙 골드 200,000 · 계정 EXP 50 · 💎 보석 60',
+  heroLevelUp: '🪙 골드 200,000 · 계정 EXP 50 · 💎 보석 60 · ✨ 별가루 30',
+  powderSpend: '🪙 골드 200,000 · 계정 EXP 50 · 💎 보석 60'
 });
-export const WEEKLY_MISSION_REWARD_LABEL = '🤝 별의 인연 50 · 계정 EXP 100';
+export const WEEKLY_MISSION_REWARD_LABEL = '🤝 별의 인연 50 · 💎 보석 100 · 계정 EXP 100';
 
-const MERGE_COSTS = [0, 1, 2, 3, 5, 8];
+const MERGE_COSTS = [0, 1, 2, 3, 5, 8, 13]; // 색인 = 합친 뒤의 성급
 const STAR_MULTIPLIERS = [0, 1, 2, 4, 10, 35, 170]; // Number[] — recomputePartyStats()의 float 누산
   // 단계에서만 쓰이므로(최종에 BigInt(Math.round(...))) 타입 변경 없음.
 // 레전더리 전용 궁극기 배율. 설계 표기는 소수(1, 1, 1, 1.5, 2, 3)지만 BigInt 곱셈에는 분수를 쓸 수
 // 없으므로(기존 ×3.5 → 35n/10n 패턴과 동일하게) 10배 정수 테이블로 구현한다.
 const LEGENDARY_ULTIMATE_BONUS = { 1: 1, 2: 1, 3: 1, 4: 1.5, 5: 2, 6: 3 }; // 설계 문서 표기용, 코드에서 직접 참조하지 않음
 const LEGENDARY_ULTIMATE_BONUS_TENTHS = { 1: 10, 2: 10, 3: 10, 4: 15, 5: 20, 6: 30 }; // 실제 구현에 쓰는 BigInt-safe 테이블
-// 난이도 티어별 HP/보상 배율. 세 값 모두 정수이므로 정수 BigInt 곱만으로 정확히 표현된다.
-const DIFFICULTY_TIERS = {
-  easy:   { hpMul: 1n,          rewardMul: 1n },
-  normal: { hpMul: 1800n,       rewardMul: 42n },
-  hard:   { hpMul: 8000000000n, rewardMul: 90000n }
-};
 const DIFFICULTY_ORDER = ['easy', 'normal', 'hard']; // 순차 해금 순서
 const WEAPON_STAR_MUL = [0, 1.0, 1.1, 1.22, 1.36, 1.52];
 const WEAPON_CAP = { normal: 0.18, elite: 0.12, boss: 0.08 };
@@ -101,18 +100,18 @@ function requiredExp(level) {
   if (level <= 20) return 80 * Math.pow(1.09, level - 1);
   if (level <= 40) return 80 * Math.pow(1.09, 19) * Math.pow(1.06, level - 21);
   if (level <= 60) return 80 * Math.pow(1.09, 19) * Math.pow(1.06, 19) * Math.pow(1.04, level - 41);
-  return requiredExp(60) * Math.pow(level - 59, 1.35); // 60 초과 구간: 무한 성장, §3-5 검증
+  return requiredExp(60) * (level - 59); // 60 초과 구간: 무한 성장(v0.5.0 완화)
 }
 
 function createHeroRecord() {
-  return { level: 1, star: 1, ownShards: 0, bond: 0, bondExp: 0, bondGiftsToday: 0, locked: false, favorite: false, weaponLevel: 0, weaponStar: 1 };
+  return { level: 1, star: 1, ownShards: 0, bond: 0, bondExp: 0, bondGiftsToday: 0, locked: false, favorite: false, weaponLevel: 0, weaponStar: 1, board: 0, boardTrait: null, boardMaster: null };
 }
 
 function defaultDailyMissions() {
   return {
     stageClears: { progress: 0, target: 5, claimed: false },
     heroLevelUp: { progress: 0, target: 1, claimed: false },
-    summonOnce: { progress: 0, target: 1, claimed: false }
+    powderSpend: { progress: 0, target: 1000, claimed: false }
   };
 }
 function defaultWeeklyMissions() {
@@ -217,6 +216,8 @@ function cloneInitialState() {
     ,dispatch: { slots: [null, null], dailyKey: null, claimsToday: 0, starIronClaimsToday: 0, bondGiftClaimsToday: 0 }
     ,bossMemory: { weekly: { key: null, rewardClaims: 0, bestMsByStage: {} }, lifetimeBest: {}, firstClaimedStages: [] }
     ,growthRecordsClaimed: []
+    ,claimedResonance: []
+    ,mutations: { choice: {}, engraved: [] }
     ,growthFlags: { fiveElementWin: false }
     ,returnJournal: { active: false, startedAt: 0, expiresAt: 0, lastTriggeredAt: 0, progress: {}, claimed: false }
   };
@@ -239,6 +240,7 @@ export default class GameStore {
   #subBattle = null;
   #currentResults = [];
   #busy = false;
+  #loanParty = false;
 
   constructor() {
     this.loadLocalSave();
@@ -350,7 +352,8 @@ export default class GameStore {
       materials: { ...base.materials, ...(s.materials || {}) },
       account: { ...base.account, ...(s.account || {}) },
       heroes: { ...base.heroes, ...(s.heroes || {}) },
-      shardPool: { ...base.shardPool, ...(s.shardPool || {}) },
+      // 6성 비용이 없던 버전에서 깨진 조각 수(NaN → null)는 0으로 되돌린다.
+      shardPool: Object.fromEntries(Object.keys(base.shardPool).map(key => [key, Number.isFinite(s.shardPool?.[key]) ? s.shardPool[key] : 0])),
       party: Array.isArray(s.party) && s.party.length === 5 ? s.party : base.party,
       partyPresets: Array.isArray(s.partyPresets) ? s.partyPresets : base.partyPresets,
       tutorial: { ...base.tutorial, ...(s.tutorial || {}) }, // 신규
@@ -374,7 +377,8 @@ export default class GameStore {
       tower: { ...base.tower, ...(s.tower || {}) },
       labyrinth: { ...base.labyrinth, ...(s.labyrinth || {}) },
       missions: {
-        daily: { ...base.missions.daily, ...(s.missions?.daily || {}) },
+        // 없어진 임무(v0.4의 '소환 1회')는 버리고 현재 임무만 이어받는다.
+        daily: Object.fromEntries(Object.entries(base.missions.daily).map(([key, value]) => [key, { ...value, ...(s.missions?.daily?.[key] || {}) }])),
         weekly: { ...base.missions.weekly, ...(s.missions?.weekly || {}) }
       },
       attendance: { ...base.attendance, ...(s.attendance || {}) },
@@ -386,9 +390,24 @@ export default class GameStore {
       ,dispatch: { ...base.dispatch, ...(s.dispatch || {}), slots: Array.isArray(s.dispatch?.slots) ? s.dispatch.slots.slice(0, 2) : (Array.isArray(s.dispatches) ? s.dispatches.slice(0, 2) : base.dispatch.slots) }
       ,bossMemory: { ...base.bossMemory, ...(s.bossMemory || {}), weekly: { ...base.bossMemory.weekly, ...(s.bossMemory?.weekly || {}) }, lifetimeBest: { ...(s.bossMemory?.lifetimeBest || {}) }, firstClaimedStages: Array.isArray(s.bossMemory?.firstClaimedStages) ? s.bossMemory.firstClaimedStages : (s.bossMemory?.firstClears || []) }
       ,growthRecordsClaimed: Array.isArray(s.growthRecordsClaimed) ? s.growthRecordsClaimed : []
+      ,claimedResonance: Array.isArray(s.claimedResonance) ? s.claimedResonance.filter(n => n in RESONANCE_REWARDS) : []
+      ,mutations: normalizeMutations(s.mutations)
       ,growthFlags: { ...base.growthFlags, ...(s.growthFlags || {}) }
       ,returnJournal: { ...base.returnJournal, ...(s.returnJournal || {}), progress: { ...(s.returnJournal?.progress || {}) } }
     };
+    for (const hero of Object.values(this.#state.heroes)) {
+      hero.board = Number.isInteger(hero.board) ? Math.max(0, Math.min(BOARD_MAX, hero.board)) : 0;
+      hero.boardTrait = hero.board >= 10 && [0, 1].includes(hero.boardTrait) ? hero.boardTrait : null;
+      hero.boardMaster = hero.board >= BOARD_MAX && ['both', 'boost'].includes(hero.boardMaster) ? hero.boardMaster : null;
+    }
+    // v6 이하 저장에는 옛 곡선의 적 HP·보상이 들어 있다. 진행 단계는 그대로 두고 수치만 다시 계산한다.
+    const recalculated = (data.version || 0) < 7;
+    if (recalculated) {
+      for (const tier of DIFFICULTY_ORDER) {
+        const saved = this.#state.tierProgress[tier];
+        if (saved.enemyMaxHp !== null) Object.assign(saved, this.#tierStats(tier, saved.stage));
+      }
+    }
     // 과거 버전에서 허용되던 동일 정령 중복 편성을 로드 시점에 제거한다.
     const labyrinth = this.#state.labyrinth;
     labyrinth.buffs = [...new Set(Array.isArray(labyrinth.buffs) ? labyrinth.buffs.filter(id => RELICS.some(r => r.id === id)) : [])].slice(0, 5);
@@ -436,6 +455,7 @@ export default class GameStore {
       this.#battle.stage = tp.stage;
       this.#battle.enemyMaxHp = tp.enemyMaxHp;
       this.#battle.reward = tp.reward;
+      if (recalculated) this.#battle.enemyHp = tp.enemyMaxHp;
     }
     // 기존 플레이어(이 phase 이전부터 진행 중이던 저장) 보정: 이미 파티가 편성돼 있다면 튜토리얼을
     // "이미 끝난 것"으로 간주한다 — 버전과 무관하게 매 로드 시 재계산되는 멱등 보정이며, 신규
@@ -645,7 +665,6 @@ export default class GameStore {
         }
       }
     }
-    this.#trackMission('summonOnce', 1);
     this.#advanceTutorial(); // 신규
     return this.#currentResults;
   }
@@ -714,6 +733,12 @@ export default class GameStore {
     return enhance + camp;
   }
 
+  /** 계정 레벨과 별무리 공명처럼 파티 전체에 곱하는 배율. 대여 정령 전투에는 공명을 적용하지 않는다. */
+  #accountMultiplier() {
+    const resonance = this.#loanParty ? 0 : resonanceOf(this.#state.heroes).percent;
+    return (1 + 0.006 * (this.#state.account.level - 1)) * (1 + resonance / 100);
+  }
+
   /** 정령 1인의 현재 스테이지 기준 원시 공격/HP 기여도. 파티 합산과 상세 화면이 공유한다. */
   #heroStatContribution(name, row = 'front') {
     const hero = this.#state.heroes[name];
@@ -723,7 +748,8 @@ export default class GameStore {
     const band = levelBandMul(hero.level);
     const levelMul = (1 + 0.01 * (hero.level - 1)) * band;
     const hpLevelMul = (1 + 0.012 * (hero.level - 1)) * band;
-    const starMul = STAR_MULTIPLIERS[hero.star];
+    const starMul = STAR_MULTIPLIERS[hero.star] * boardMultiplier(hero);
+    const [, traitB] = traitPower(hero);
     const weaponMul = this.#weaponContribution(hero, this.#stageType(this.#battle.stage));
     const rowMul = row === 'back' ? 1.05 : 1.0;
     const role = heroRoleOf(name);
@@ -731,9 +757,10 @@ export default class GameStore {
     const chapterIndex = chapterOfStage(this.#battle.stage);
     let resist = ENEMY_RESIST[chapterIndex]?.[weight.damage] ?? 1000;
     if (this.#stageType(this.#battle.stage) === 'boss') resist = 1000 + (resist - 1000) * 3 / 2;
+    if (role === '사수' && resist < 1000) resist += (1000 - resist) * traitB / 2;
     const elementPermille = heroElementMultiplier(heroElementOf(name), CHAPTER_ELEMENT[chapterIndex]);
     const attack = budget * levelMul * starMul * (1 + weaponMul) * rowMul * weight.atk * (elementPermille / 1000) * (resist / 1000);
-    const hp = budget * hpLevelMul * starMul * weight.hp;
+    const hp = budget * hpLevelMul * starMul * weight.hp * (role === '전사' ? 1 + 0.1 * traitB : 1);
     return { attack, hp, role, damageType: weight.damage, elementPermille, resistPermille: resist, row };
   }
 
@@ -746,7 +773,7 @@ export default class GameStore {
     if (!raw) return null;
     const members = this.#state.party.filter(Boolean).map(slot => slot.name);
     const roleMul = deployed ? roleCompletionMultiplier(members) : 1;
-    const accountMul = 1 + 0.006 * (this.#state.account.level - 1);
+    const accountMul = this.#accountMultiplier();
     const lossMul = this.#battle.consecutiveLosses >= 6 ? 1.08 : this.#battle.consecutiveLosses >= 3 ? 1.05 : 1;
     const attack = BigInt(Math.max(1, Math.round(raw.attack * roleMul * accountMul * PARTY_ATTACK_BASE)));
     const effectiveAttack = role === '지원' ? 0n : (attack * BigInt(1000 + this.#attackBonusTenths())) / 1000n;
@@ -756,7 +783,7 @@ export default class GameStore {
 
   /** §05-5: 편성 5인을 합산해 battle.attack/partyMaxHp를 다시 계산한다. 부작용 없는 재호출 안전 함수. */
   recomputePartyStats() {
-    const accountLevelMul = 1 + 0.006 * (this.#state.account.level - 1);
+    const accountLevelMul = this.#accountMultiplier();
     const consecutiveBonus = this.#battle.consecutiveLosses >= 6 ? 1.08 : this.#battle.consecutiveLosses >= 3 ? 1.05 : 1;
     let attack = 0;
     let hp = 0;
@@ -800,13 +827,28 @@ export default class GameStore {
 
   #resetBattleEffects(b) {
     delete b.shell;
-    const roles = (b.combat?.party || this.#state.party).filter(Boolean).map(slot => heroRoleOf(slot.name));
-    const supports = roles.filter(role => role === '지원').length;
-    const guardians = roles.filter(role => role === '수호').length;
-    b.healBudget = (b.partyMaxHp * BigInt(HEAL_BUDGET_PER_SUPPORT * supports)) / 1000n;
-    b.shieldBudget = (b.partyMaxHp * BigInt(SHIELD_BUDGET_PER_GUARDIAN * guardians)) / 1000n;
-    b.shield = 0n; b.hot = null; b.dot = null;
+    const heroes = b.combat?.heroes || this.#state.heroes;
+    let support = 0, guardian = 0, guard = 0;
+    for (const slot of (b.combat?.party || this.#state.party).filter(Boolean)) {
+      const role = heroRoleOf(slot.name);
+      const [traitA, traitB] = traitPower(heroes[slot.name]);
+      if (role === '지원') support += HEAL_BUDGET_PER_SUPPORT * (1 + 0.2 * traitB);
+      if (role === '수호') { guardian += SHIELD_BUDGET_PER_GUARDIAN * (1 + 0.3 * traitA); guard += 50 * traitB; }
+    }
+    const mutation = b === this.#battle ? MUTATIONS[this.activeMutation()] : null;
+    if (b === this.#battle) { b.resist = this.#mutationResist(mutation); b.relics = mutation?.relics || null; }
+    b.healBudget = (b.partyMaxHp * BigInt(Math.round(support * (mutation?.heal ?? 1)))) / 1000n;
+    b.shieldBudget = (b.partyMaxHp * BigInt(Math.round(guardian))) / 1000n;
+    b.traitGuard = Math.round(guard);
+    b.shield = 0n; b.hot = null; b.dot = null; b.inspire = 0;
     b.buffTicks = 0; b.buffPct = 0; b.weakenTicks = 0; b.weakenPct = 0; b.reflectPct = 0;
+  }
+
+  /** 변이 저항. 미스트가 각성했으면 강철 껍질의 물리 불이익이 절반이 된다. */
+  #mutationResist(mutation, party = this.#state.party) {
+    if (!mutation?.resist) return null;
+    const softened = mutation === MUTATIONS.iron && party.some(slot => slot?.name === '미스트') && this.#isAwakened(this.#state.heroes['미스트'], 5);
+    return softened ? { ...mutation.resist, phys: (1000 + mutation.resist.phys) / 2 } : { ...mutation.resist };
   }
 
   /** 파티 5슬롯 중 하나라도 정령이 배치돼 있으면 true. performAutoAttack()과 adventureView.js의
@@ -860,11 +902,14 @@ export default class GameStore {
     const enemyHp = enemyHpOverride ?? this.#battle.enemyMaxHp;
     const attack = this.effectiveAttack();
     const partyMaxHp = this.#battle.partyMaxHp;
+    // 변이는 본편 스테이지에만 적용된다(탑·미궁 예측은 HP를 직접 넘긴다).
+    const mutation = enemyHpOverride === undefined ? MUTATIONS[this.activeMutation()] : null;
+    const { atkFactor, ehpFactor } = this.#mutatedFactors(mutation);
     const RACE_TICK_CONST = 7080n; // 6000(초당 피증분 상수) × 1.18(기대 피해 배수, ×1000 스케일)
     const RACE_MARGIN_NUM = 110n;  // 배지가 "예상 승리"를 표시하려면 기댓값상 10% 여유를 요구한다.
     const RACE_MARGIN_DEN = 100n;  // (실전투 결과 자체를 바꾸지 않음 — 배지/사유 텍스트 전용 여유값)
-    const winProduct = (attack * BigInt(this.#battle.atkFactor)) / 1000n
-      * (partyMaxHp * BigInt(this.#battle.ehpFactor)) / 1000n * RACE_TICK_CONST;
+    const winProduct = (attack * BigInt(atkFactor)) / 1000n
+      * (partyMaxHp * BigInt(ehpFactor)) / 1000n * RACE_TICK_CONST;
     const requiredProduct = (enemyHp * enemyHp * RACE_MARGIN_NUM) / RACE_MARGIN_DEN;
     let verdict, attackGapPct = 0n, hpGapPct = 0n;
     if (attack <= 0n || partyMaxHp <= 0n) {
@@ -889,8 +934,29 @@ export default class GameStore {
     return this.#battleForecastRace();
   }
 
-  #bossScale(stage) {
-    return { 10: 30n, 20: 30n, 30: 32n, 40: 33n, 50: 36n }[stage] || 10n;
+  /** 변이를 반영한 공격·생존 보정(천분율). 변이가 없으면 편성 기본값 그대로다. */
+  #mutatedFactors(mutation) {
+    const { atkFactor, ehpFactor, slotShares } = this.#battle;
+    if (!mutation) return { atkFactor, ehpFactor };
+    let dealt = 0, base = 0, supports = 0;
+    const resist = this.#mutationResist(mutation);
+    this.#state.party.forEach((slot, i) => {
+      const role = heroRoleOf(slot?.name);
+      if (role === '지원') supports += 1;
+      if (!role || role === '지원') return;
+      base += slotShares[i];
+      dealt += slotShares[i] * (resist?.[ROLE_STAT_WEIGHTS[role].damage] ?? 1000) / 1000;
+    });
+    const attackBonus = 1 + (mutation.relics?.attack || 0) / 1000;
+    const heal = HEAL_BUDGET_PER_SUPPORT * supports * ((mutation.heal ?? 1) - 1);
+    return {
+      atkFactor: base > 0 ? Math.round(atkFactor * dealt / base * attackBonus) : 0,
+      ehpFactor: Math.round((ehpFactor + heal) * 1000 / (1000 - (mutation.relics?.guard || 0)))
+    };
+  }
+
+  #bossScale(stage, table) {
+    return table[stage] || 10n;
   }
 
   #checkUnlocks() {
@@ -915,23 +981,35 @@ export default class GameStore {
     const previousStage = b.stage;
     victory(this.#state, previousStage);
     if (this.#state.stars.retry === previousStage) record(this.#state,'retry',previousStage+'단계 재도전 성공');
-    this.#state.materials.wood += Math.round((8 + previousStage * 2) * (1 + 0.05 * (bld.lumbermill - 1)));
-    this.#state.materials.stone += Math.round((5 + previousStage) * (1 + 0.05 * (bld.quarry - 1)));
-    this.#state.materials.starPowder += 6 + previousStage * 3;
-    if (previousStage % 5 === 0) this.#state.materials.starDew += previousStage % 10 === 0 ? 12 : 4;
-    if (previousStage % 10 === 0) this.#state.materials.starIron += Math.round(5 * (1 + 0.03 * (bld.forge - 1)));
+    const tier = this.#state.difficultyTier;
+    const { gainMul, base, growth, boss } = DIFFICULTY_TIERS[tier];
+    const depth = base + previousStage; // 난이도를 이어 붙인 누적 단계(1~150)
+    const mutationId = this.activeMutation();
+    const gain = amount => Math.round(amount * gainMul * (mutationId ? 1 + MUTATION_GAIN_PERCENT / 100 : 1));
+    this.#state.materials.wood += Math.round((8 + depth * 2) * (1 + 0.05 * (bld.lumbermill - 1)) * gainMul);
+    this.#state.materials.stone += Math.round((5 + depth) * (1 + 0.05 * (bld.quarry - 1)) * gainMul);
+    this.#state.materials.starPowder += gain(6 + depth * 3);
+    this.#state.materials.starDew += gain((1 + Math.ceil(depth / 10)) * (previousStage % 10 === 0 ? 6 : previousStage % 5 === 0 ? 2 : 1));
+    if (previousStage % 10 === 0) this.#state.materials.starIron += Math.round(5 * (1 + 0.03 * (bld.forge - 1)) * Math.sqrt(gainMul));
 
     if(previousStage===10 && b.maxStageCleared<10) this.#markActive();
     if (previousStage > b.maxStageCleared) b.maxStageCleared = previousStage; // 기존 그대로(전역 누적 최고 기록)
     const tp = this.#state.tierProgress[this.#state.difficultyTier];
-    if (previousStage > tp.maxStageCleared) tp.maxStageCleared = previousStage; // 신규: 티어별 최고 기록
-    const firstClear = !this.#state.clearedStages.includes(previousStage);
-    if (firstClear) {
-      this.#state.clearedStages.push(previousStage);
-      this.#addAccountExp(20 * previousStage);
-    } else {
-      this.#addAccountExp(1 * previousStage);
+    // 첫 클리어는 난이도마다 따로 센다. clearedStages는 해금 판정용 공용 기록이다.
+    const firstClear = previousStage > tp.maxStageCleared;
+    if (firstClear) tp.maxStageCleared = previousStage;
+    if (!this.#state.clearedStages.includes(previousStage)) this.#state.clearedStages.push(previousStage);
+    this.#addAccountExp(gain((firstClear ? 20 : 1) * depth));
+    let gems = firstClear && previousStage % 5 === 0 ? (previousStage % 10 === 0 ? 300 : 100) : 0;
+    let engraved = null;
+    if (mutationId && previousStage % 10 === 0) {
+      const mark = `${mutationSegment(tier, previousStage).key}:${mutationId}`;
+      if (!this.#state.mutations.engraved.includes(mark)) {
+        this.#state.mutations.engraved.push(mark);
+        engraved = mutationId; gems += ENGRAVE_GEMS;
+      }
     }
+    this.#state.gems += BigInt(gems);
     this.#checkUnlocks();
     this.#trackMission('stageClears', 1);
     this.#journalProgress('stageKill', 1);
@@ -948,16 +1026,19 @@ export default class GameStore {
       b.enemyMaxHp = anchor.enemyMaxHp;
       b.reward = anchor.reward;
     } else {
-      b.enemyMaxHp = (b.enemyMaxHp * 10n) / this.#bossScale(previousStage);
-      b.enemyMaxHp = (b.enemyMaxHp * 118n) / 100n * this.#bossScale(b.stage) / 10n;
+      b.enemyMaxHp = (b.enemyMaxHp * 10n) / this.#bossScale(previousStage, boss);
+      b.enemyMaxHp = (b.enemyMaxHp * growth) / 100n * this.#bossScale(b.stage, boss) / 10n;
       b.reward = b.reward / (previousStage % 10 === 0 ? 4n : 1n);
       b.reward = (b.reward * 115n) / 100n * (b.stage % 10 === 0 ? 4n : 1n);
     }
     b.enemyHp = b.enemyMaxHp;
     b.consecutiveLosses = 0;
+    const carriedDot = b.dot && this.#partyAwakened(b, '더스크') ? b.dot : null;
     this.#resetBattleEffects(b);
+    b.dot = carriedDot;
     this.#snapshotTierProgress();
-    return { earnedReward, looped, isBoss: b.stage % 10 === 0 };
+    const segment = mutationSegment(tier, b.stage);
+    return { earnedReward, looped, isBoss: b.stage % 10 === 0, gems, engraved, newSegment: !!segment && b.stage === segment.start && this.mutationUnlocked() };
   }
 
   /** b(임의의 "배틀 형" 객체 — this.#battle 또는 this.#subBattle) 안에서 slotIndex 자리의
@@ -974,7 +1055,13 @@ export default class GameStore {
       const missingPermille = Number(((b.enemyMaxHp - b.enemyHp) * 1000n) / b.enemyMaxHp);
       dmgTenths += Math.round(scaled(spec.missingHpDmg) * missingPermille / 1000);
     }
-    let bonus = ((b.combat?.attack ?? this.effectiveAttack()) * BigInt(dmgTenths)) / 10n;
+    const [traitA] = traitPower(hero);
+    const role = heroRoleOf(heroName);
+    const awakened = this.#isAwakened(hero, 5) && heroName in AWAKENINGS;
+    const partyAttack = b.combat?.attack ?? this.effectiveAttack();
+    let bonus = (partyAttack * BigInt(dmgTenths)) / 10n;
+    if (role === '술사' && traitA) bonus = bonus * BigInt(Math.round(1000 + 200 * traitA)) / 1000n;
+    if (role === '전사' && traitA && b.enemyHp * 2n <= b.enemyMaxHp) bonus = bonus * BigInt(Math.round(1000 + 100 * traitA)) / 1000n;
     if (spec.guaranteedCritical) bonus *= 2n;
     if (spec.pierce) {
       let resist = ENEMY_RESIST[chapterOfStage(b.combat?.stage ?? this.#battle.stage)]?.phys ?? 1000;
@@ -993,7 +1080,7 @@ export default class GameStore {
       b.partyHp += healed;
       if (spec.overhealShield) {
         const overflow = available - healed;
-        const cap = b.partyMaxHp / 10n;
+        const cap = awakened ? overflow : b.partyMaxHp / 10n;
         shielded = overflow < cap ? overflow : cap;
         b.shield += shielded;
       }
@@ -1008,22 +1095,44 @@ export default class GameStore {
       shielded = shieldWanted < b.shieldBudget ? shieldWanted : b.shieldBudget;
       b.shieldBudget -= shielded; b.shield += shielded;
     }
+    if (awakened && heroName === '듀') { const extra = b.partyMaxHp * 8n / 100n; b.shield += extra; shielded += extra; }
     const chooseTimed = (prefix, pct, ticks) => {
       if (!pct || !ticks) return;
       const p = scaled(pct), oldScore = (b[`${prefix}Pct`] || 0) * (b[`${prefix}Ticks`] || 0);
       if (p * ticks > oldScore || (p * ticks === oldScore && ticks > b[`${prefix}Ticks`])) { b[`${prefix}Pct`] = p; b[`${prefix}Ticks`] = ticks; }
     };
-    chooseTimed('buff', spec.buffPct, spec.buffTicks);
-    chooseTimed('weaken', spec.weakenPct, spec.weakenTicks);
+    const wasWeakened = b.weakenTicks > 0;
+    chooseTimed('buff', spec.buffPct, spec.buffTicks + (awakened && heroName === '솔레아' ? 10 : 0));
+    chooseTimed('weaken', spec.weakenPct + (awakened && heroName === '모스' ? 150 : 0), spec.weakenTicks);
+    if (awakened && heroName === '스파크' && wasWeakened) b.weakenTicks = Math.min(40, b.weakenTicks + 10);
+    if (awakened && heroName === '플레르') {
+      const perTick = partyAttack * 2n / 10n;
+      if (!b.dot || perTick * 10n > b.dot.perTick * BigInt(b.dot.ticks)) b.dot = { ticks: 10, perTick };
+    }
     if (spec.dotTenths && spec.dotTicks) {
       const total = ((b.combat?.attack ?? this.effectiveAttack()) * BigInt(scaled(spec.dotTenths))) / 10n;
       const candidate = { ticks: spec.dotTicks, perTick: total * BigInt(b.resist?.[ROLE_STAT_WEIGHTS[heroRoleOf(heroName)]?.damage] ?? 1000) / 1000n / BigInt(spec.dotTicks) };
       if (!b.dot || candidate.perTick * BigInt(candidate.ticks) > b.dot.perTick * BigInt(b.dot.ticks)) b.dot = candidate;
     }
     if (spec.reflectPct) b.reflectPct = Math.max(b.reflectPct || 0, scaled(spec.reflectPct));
-    b.ultimateCooldowns[slotIndex] = ULTIMATE_COOLDOWN_TICKS - (b.relics?.cooldown || 0);
+    if (awakened && heroName === '클로버') b.ultimateCooldowns = b.ultimateCooldowns.map((cd, i) => i === slotIndex ? cd : cd - 3);
+    b.ultimateCooldowns[slotIndex] = this.#cooldownTicks(hero, role) - (b.relics?.cooldown || 0);
     const triple = b===this.#battle && heroName==='애쉬' && hero.level>=30 && this.#state.stars.triple;
     return { slotIndex, heroName, triple, kind: spec.kind, bonus, healed, shielded, reflected: 0n, buffPct: scaled(spec.buffPct), weakenPct: scaled(spec.weakenPct) };
+  }
+
+  /** 정령별 궁극기 재사용 행동 수: 무기 ★3 각성과 술사 특성이 줄인다. */
+  #cooldownTicks(hero, role) {
+    return ULTIMATE_COOLDOWN_TICKS - (this.#isAwakened(hero, 3) ? AWAKEN_COOLDOWN_CUT : 0)
+      - (role === '술사' ? Math.round(8 * traitPower(hero)[1]) : 0);
+  }
+
+  /** 전투 시작 시 슬롯별 궁극기 대기. 기존 시차를 유지하되 단축분만큼 앞당긴다. */
+  #startCooldowns(party = this.#state.party, heroes = this.#state.heroes) {
+    return INITIAL_BATTLE.ultimateCooldowns.map((cd, i) => {
+      const name = party[i]?.name;
+      return name ? Math.max(0, cd - ULTIMATE_COOLDOWN_TICKS + this.#cooldownTicks(heroes[name], heroRoleOf(name))) : cd;
+    });
   }
 
   /** 궁극기 바에서 준비된(쿨타임 0 이하) 정령의 초상화를 직접 탭해 그 정령의 궁극기를 쏜다. */
@@ -1040,12 +1149,11 @@ export default class GameStore {
   /** 파티 5슬롯의 궁극기 준비 상태(0~100 진행률/준비 여부/정령 이름). 뷰가 쿨타임 상수를
    * 직접 알 필요 없이 표시만 하도록 GameStore가 계산해서 내려준다. */
   ultimateStatus() {
-    return this.#battle.ultimateCooldowns.map((cd, i) => ({
-      slotIndex: i,
-      name: this.#state.party[i]?.name,
-      ready: cd <= 0,
-      progress: Math.max(0, Math.min(100, Math.round(((ULTIMATE_COOLDOWN_TICKS - cd) / ULTIMATE_COOLDOWN_TICKS) * 100)))
-    }));
+    return this.#battle.ultimateCooldowns.map((cd, i) => {
+      const name = this.#state.party[i]?.name;
+      const total = this.#cooldownTicks(this.#state.heroes[name], heroRoleOf(name));
+      return { slotIndex: i, name, ready: cd <= 0, progress: Math.max(0, Math.min(100, Math.round(((total - cd) / total) * 100))) };
+    });
   }
 
   setUltimateMode(mode) {
@@ -1087,41 +1195,31 @@ export default class GameStore {
     return { ok: true, active: tier };
   }
 
-  /** #nextEnemy()의 스테이지별 성장 공식을 그대로 순방향/역방향으로 재생해 임의의 스테이지의
-   * enemyMaxHp/reward를 구한다. INITIAL_BATTLE(스테이지 18)을 고정 기준점으로 삼아 튜닝된
-   * 곡선을 그대로 따라간다 — 새 공식을 만들지 않는다. */
-  #statsAtStage(target) {
+  /** #nextEnemy()의 스테이지별 성장 공식을 1스테이지부터 재생해 임의 스테이지의 hp/reward를
+   * 구한다. 난이도의 hpMul/rewardMul은 곱하지 않은 값이며, 기본은 쉬움 곡선이다. */
+  #statsAtStage(target, { growth, boss } = DIFFICULTY_TIERS.easy) {
     let stage = INITIAL_BATTLE.stage;
     let hp = INITIAL_BATTLE.enemyMaxHp;
     let reward = INITIAL_BATTLE.reward;
     while (stage < target) {
       const next = stage + 1;
-      hp = (hp * 10n) / this.#bossScale(stage);
-      hp = (hp * 118n) / 100n * this.#bossScale(next) / 10n;
+      hp = (hp * 10n) / this.#bossScale(stage, boss);
+      hp = (hp * growth) / 100n * this.#bossScale(next, boss) / 10n;
       reward = reward / (stage % 10 === 0 ? 4n : 1n);
       reward = (reward * 115n) / 100n * (next % 10 === 0 ? 4n : 1n);
       stage = next;
     }
-    while (stage > target) {
-      const prev = stage - 1;
-      hp = (hp * 10n) / this.#bossScale(stage);
-      hp = (hp * 100n) / 118n;
-      hp = (hp * this.#bossScale(prev)) / 10n;
-      reward = reward / (stage % 10 === 0 ? 4n : 1n);
-      reward = (reward * 100n) / 115n;
-      reward = reward * (prev % 10 === 0 ? 4n : 1n);
-      stage = prev;
-    }
     return { hp, reward };
   }
 
-  /** 티어의 1스테이지 앵커 값(배율 반영 완료)을 계산한다. #nextEnemy()의 루프 리셋과
-   * setDifficultyTier()의 최초 진입에서 공유한다. */
-  #tierStage1Anchor(tier) {
-    const anchor = this.#statsAtStage(1); // 배율 없는 원시 곡선값
+  /** 티어의 특정 스테이지 실제 수치(배율 반영 완료). */
+  #tierStats(tier, stage) {
     const mult = DIFFICULTY_TIERS[tier];
-    return { enemyMaxHp: anchor.hp * mult.hpMul, reward: anchor.reward * mult.rewardMul };
+    const { hp, reward } = this.#statsAtStage(stage, mult);
+    return { enemyMaxHp: hp * mult.hpMul, reward: reward * mult.rewardMul };
   }
+
+  #tierStage1Anchor(tier) { return this.#tierStats(tier, 1); }
 
   /** 현재 #battle의 stage/enemyMaxHp/reward를 현재 활성 티어의 tierProgress에 되돌려 쓴다.
    * #nextEnemy()/#handleDefeat()가 스테이지를 바꿀 때마다, 그리고 setDifficultyTier()가 다른
@@ -1151,12 +1249,8 @@ export default class GameStore {
     const tierStart = Math.floor((this.#battle.stage - 1) / 10) * 10 + 1;
     const stageDropped = this.#battle.stage !== tierStart;
     if (stageDropped) {
-      const tier = this.#state.difficultyTier;
-      const mult = DIFFICULTY_TIERS[tier];
-      const { hp, reward } = this.#statsAtStage(tierStart); // 티어 배율이 반영되지 않은 원시 곡선값
       this.#battle.stage = tierStart;
-      this.#battle.enemyMaxHp = hp * mult.hpMul;   // 여기서 정확히 한 번 배율을 곱한다
-      this.#battle.reward = reward * mult.rewardMul;
+      Object.assign(this.#battle, this.#tierStats(this.#state.difficultyTier, tierStart));
     }
 
     this.#battle.elapsedMs = 0;
@@ -1197,18 +1291,22 @@ export default class GameStore {
       b.practiceSeed = (1664525*b.practiceSeed+1013904223)>>>0;
       return b.practiceSeed/4294967296;
     };
-    const critical = random() < 0.18;
+    const criticalRoll = random();
     const variance = BigInt(90 + Math.floor(random() * 21));
     let attackerIndex = b.partyIndex % partySize;
     for (let k = 0; k < partySize && !party[attackerIndex]; k += 1) attackerIndex = (attackerIndex + 1) % partySize;
     b.partyIndex = attackerIndex + 1;
     const role = heroRoleOf(party[attackerIndex]?.name);
-    let damage = 0n, healed = 0n, reflected = 0n;
+    const heroes = b.combat?.heroes || this.#state.heroes;
+    const [traitA] = traitPower(heroes[party[attackerIndex]?.name]);
+    const critical = criticalRoll < 0.18 + (role === '사수' ? 0.1 * traitA : 0);
+    let damage = 0n, healed = 0n, reflected = 0n, burst = 0n;
     if (role === '지원') {
       const wanted = b.partyMaxHp * BigInt(SUPPORT_TICK_HEAL) * (action?.burst ? 3n : 2n) / 2000n;
       const available = wanted < b.healBudget ? wanted : b.healBudget;
       healed = available < b.partyMaxHp - b.partyHp ? available : b.partyMaxHp - b.partyHp;
       b.healBudget -= available; b.partyHp += healed;
+      if (traitA) b.inspire = Math.round(400 * traitA);
     } else {
       damage = (attack * BigInt((b.combat?.slotShares || this.#battle.slotShares)[attackerIndex] || 0)) / 1000n;
       damage = damage * BigInt(1000 + (b.relics?.attack || 0) + (party[attackerIndex]?.row === 'front' ? b.relics?.front || 0 : 0)) / 1000n;
@@ -1216,6 +1314,8 @@ export default class GameStore {
       damage = (damage * variance) / 100n;
       if (critical) damage *= 2n;
       if (b.buffTicks > 0) damage = (damage * BigInt(1000 + b.buffPct)) / 1000n;
+      if (role === '전사' && traitA && b.enemyHp * 2n <= b.enemyMaxHp) damage = damage * BigInt(Math.round(1000 + 100 * traitA)) / 1000n;
+      if (b.inspire) { damage = damage * BigInt(1000 + b.inspire) / 1000n; b.inspire = 0; }
       if(action?.burst) damage+=damage/2n;
       if(shell?.weak && damage>0n){damage=damage*115n/100n; shell.weak--;}
       b.enemyHp -= damage;
@@ -1227,6 +1327,7 @@ export default class GameStore {
     const incomingVariance = BigInt(90 + Math.floor(random() * 21));
     let incoming = (enemyAttackPerTick * incomingVariance) / 100n;
     incoming = incoming * BigInt(1000 - (b.relics?.guard || 0)) / 1000n;
+    if (b.traitGuard) incoming = incoming * BigInt(1000 - b.traitGuard) / 1000n;
     if (b.weakenTicks > 0) incoming = (incoming * BigInt(1000 - b.weakenPct)) / 1000n;
     if (stars?.golden) events.push(hunt(stars));
     if (stars?.turns) { if(action.burst) events.push('피버 추가타'); stars.turns--; }
@@ -1241,6 +1342,7 @@ export default class GameStore {
     }
     let absorbed = 0n;
     if (b.shield > 0n) { absorbed = incoming < b.shield ? incoming : b.shield; b.shield -= absorbed; incoming -= absorbed; }
+    if (absorbed > 0n && b.shield === 0n && this.#partyAwakened(b, '브램')) { burst = attack * 3n; b.enemyHp -= burst; events.push('브램 각성 · 보호막 충격'); }
     if (absorbed > 0n && b.reflectPct > 0) { reflected = (absorbed * BigInt(b.reflectPct)) / 1000n; b.enemyHp -= reflected; }
     b.partyHp -= incoming;
     if (b.buffTicks > 0) b.buffTicks -= 1;
@@ -1272,7 +1374,7 @@ export default class GameStore {
     if (shell?.left && !heavy && breakShell(b,false)) events.push('갑각 파괴');
     if (shell?.left) shell.left--;
     if (stars?.triple && ultimatesFired.some(u=>u.heroName==='애쉬') && this.#state.heroes['애쉬']?.level>=30) events.push('각성 · 삼연참');
-    return { events, damage, healed, absorbed, reflected, critical, attackerIndex, incoming, damageType: ROLE_STAT_WEIGHTS[role]?.damage, ultimatesFired };
+    return { events, damage, healed, absorbed, reflected: reflected + burst, critical, attackerIndex, incoming, damageType: ROLE_STAT_WEIGHTS[role]?.damage, ultimatesFired };
   }
 
   /** 0.8초(또는 2배속 시 0.4초) 전투 틱. */
@@ -1388,7 +1490,7 @@ export default class GameStore {
     const hero = this.#state.heroes[name];
     if (!hero) return 0;
     const budget = RARITY_BUDGET[heroRarityOf(name)] ?? RARITY_BUDGET.common;
-    return budget * STAR_MULTIPLIERS[hero.star] * (1 + 0.01 * (hero.level - 1)) * levelBandMul(hero.level);
+    return budget * STAR_MULTIPLIERS[hero.star] * (1 + 0.01 * (hero.level - 1)) * levelBandMul(hero.level) * boardMultiplier(hero);
   }
 
   #autoAssignRows(names) {
@@ -1485,6 +1587,7 @@ export default class GameStore {
     if (this.#state.materials.starPowder < starPowderCost) return { ok: false, reason: 'starPowder', shortfall: starPowderCost - this.#state.materials.starPowder };
     if (this.#state.gold < goldCost) return { ok: false, reason: 'gold', shortfall: goldCost - this.#state.gold };
     this.#state.materials.starPowder -= starPowderCost;
+    this.#trackMission('powderSpend', starPowderCost);
     this.#state.gold -= goldCost;
     hero.level += 1;
     this.#trackMission('heroLevelUp', 1);
@@ -1760,6 +1863,168 @@ export default class GameStore {
     return { ok: true };
   }
 
+  // -------------------------------------------------------------- 별자리판
+  boardUnlocked() { return this.contentUnlockStage() >= BOARD_UNLOCK_STAGE; }
+
+  /** 다음 별의 비용. 계정의 첫 별 하나는 선물이다. 최대면 null. */
+  boardCostFor(name) {
+    const hero = this.#state.heroes[name];
+    if (!hero || hero.board >= BOARD_MAX) return null;
+    return this.#state.growthFlags.boardGift ? boardCostAt(hero.board) : { starDew: 0, starPowder: 0 };
+  }
+
+  lightBoardStar(name) {
+    if (!this.boardUnlocked()) return { ok: false, reason: 'locked' };
+    const hero = this.#state.heroes[name];
+    if (!hero) return { ok: false, reason: 'not-owned' };
+    const cost = this.boardCostFor(name);
+    if (!cost) return { ok: false, reason: 'maxed' };
+    const m = this.#state.materials;
+    for (const key of ['starDew', 'starPowder']) if (m[key] < cost[key]) return { ok: false, reason: key, shortfall: cost[key] - m[key] };
+    m.starDew -= cost.starDew; m.starPowder -= cost.starPowder;
+    if (cost.starPowder) this.#trackMission('powderSpend', cost.starPowder);
+    this.#state.growthFlags.boardGift = true;
+    hero.board += 1;
+    this.recomputePartyStats();
+    return { ok: true, board: hero.board, cost };
+  }
+
+  bulkLightBoard(name) {
+    let count = 0, result;
+    while ((result = this.lightBoardStar(name)).ok) count += 1;
+    return count ? { ok: true, count, board: this.#state.heroes[name].board } : result;
+  }
+
+  /** 10번째 별의 특성. 처음 고를 때는 무료, 바꿀 때는 기억의 별을 쓴다. */
+  chooseBoardTrait(name, index) {
+    const hero = this.#state.heroes[name];
+    if (!hero || hero.board < 10 || ![0, 1].includes(index)) return { ok: false, reason: 'locked' };
+    if (hero.boardTrait === index) return { ok: false, reason: 'same' };
+    return this.#payTraitChange(hero, 'boardTrait', index);
+  }
+
+  /** 20번째 별: 'both'는 나머지 특성 추가, 'boost'는 고른 특성 1.5배. */
+  chooseBoardMaster(name, mode) {
+    const hero = this.#state.heroes[name];
+    if (!hero || hero.board < BOARD_MAX || hero.boardTrait === null || !['both', 'boost'].includes(mode)) return { ok: false, reason: 'locked' };
+    if (hero.boardMaster === mode) return { ok: false, reason: 'same' };
+    return this.#payTraitChange(hero, 'boardMaster', mode);
+  }
+
+  #payTraitChange(hero, field, value) {
+    const cost = hero[field] === null ? 0 : BOARD_TRAIT_RESET_COST;
+    if (this.#state.memoryStars < cost) return { ok: false, reason: 'memoryStars', shortfall: cost - this.#state.memoryStars };
+    this.#state.memoryStars -= cost;
+    hero[field] = value;
+    this.recomputePartyStats();
+    return { ok: true, cost };
+  }
+
+  // -------------------------------------------------------------- 별무리 공명
+  resonance() {
+    const info = resonanceOf(this.#state.heroes);
+    const rewards = Object.entries(RESONANCE_REWARDS).map(([at, starBond]) => ({ at: Number(at), starBond,
+      reached: info.unlocked && info.total >= Number(at), claimed: this.#state.claimedResonance.includes(Number(at)) }));
+    return { ...info, rewards };
+  }
+
+  claimResonance(at) {
+    const reward = this.resonance().rewards.find(r => r.at === at);
+    if (!reward || !reward.reached || reward.claimed) return { ok: false };
+    this.#state.claimedResonance.push(at);
+    this.#state.starBond += reward.starBond;
+    return { ok: true, starBond: reward.starBond };
+  }
+
+  // -------------------------------------------------------------- 변이 별길
+  mutationUnlocked() { return this.#state.tierProgress.normal.maxStageCleared >= 10 || this.#state.unlocked.hardTier; }
+
+  /** 현재 본편 구간에 적용 중인 변이 id. 없으면 null(맑은 별길). */
+  activeMutation() {
+    const segment = this.mutationUnlocked() ? mutationSegment(this.#state.difficultyTier, this.#battle.stage) : null;
+    return segment ? this.#state.mutations.choice[segment.key] || null : null;
+  }
+
+  mutationStatus() {
+    const segment = mutationSegment(this.#state.difficultyTier, this.#battle.stage);
+    if (!segment || !this.mutationUnlocked()) return null;
+    const { engraved } = this.#state.mutations;
+    return { ...segment, active: this.activeMutation(), engravedCount: engraved.length,
+      options: segment.choices.map(id => ({ id, ...MUTATIONS[id], engraved: engraved.includes(`${segment.key}:${id}`) })) };
+  }
+
+  /** 현재 구간의 변이를 바꾸고 구간 첫 스테이지에서 다시 시작한다. null은 맑은 별길. */
+  chooseMutation(id) {
+    const segment = this.mutationUnlocked() ? mutationSegment(this.#state.difficultyTier, this.#battle.stage) : null;
+    if (!segment) return { ok: false, reason: 'locked' };
+    if (id !== null && !segment.choices.includes(id)) return { ok: false, reason: 'invalid' };
+    if (id === this.activeMutation()) return { ok: false, reason: 'same' };
+    if (id === null) delete this.#state.mutations.choice[segment.key];
+    else this.#state.mutations.choice[segment.key] = id;
+    const b = this.#battle;
+    b.stage = segment.start;
+    Object.assign(b, this.#tierStats(this.#state.difficultyTier, segment.start));
+    b.enemyHp = b.enemyMaxHp;
+    b.elapsedMs = 0; b.consecutiveLosses = 0;
+    this.recomputePartyStats();
+    b.partyHp = b.partyMaxHp;
+    this.#resetBattleEffects(b);
+    this.#snapshotTierProgress();
+    return { ok: true, stage: b.stage, name: id ? MUTATIONS[id].name : '맑은 별길' };
+  }
+
+  /** 현재 변이에서 승리 예측이 가장 높은 편성을 고른다. 실제 편성은 바꾸지 않는다. */
+  recommendMutationParty() {
+    const original = this.#state.party;
+    const ranked = Object.keys(this.#state.heroes).sort((a, b) => this.#heroPower(b) - this.#heroPower(a));
+    if (!ranked.length) return null;
+    const isPhys = name => ['전사', '사수'].includes(heroRoleOf(name));
+    const shapes = [[1, 1, 0, 3], [1, 1, 3, 0], [3, 0, 2, 0], [3, 0, 0, 2], [1, 2, 2, 0], [1, 2, 0, 2], [2, 1, 2, 0], [0, 2, 3, 0], [0, 0, 3, 2], [1, 0, 4, 0]];
+    const parties = shapes.map(([guard, support, phys, mage]) => {
+      const picks = [];
+      const take = (test, count) => ranked.filter(n => !picks.includes(n) && test(n)).slice(0, count).forEach(n => picks.push(n));
+      take(n => heroRoleOf(n) === '수호', guard); take(n => heroRoleOf(n) === '지원', support);
+      take(isPhys, phys); take(n => heroRoleOf(n) === '술사', mage); take(() => true, 5 - picks.length);
+      return this.#autoAssignRows(picks);
+    });
+    try {
+      let best = null;
+      for (const party of [original, ...parties]) {
+        if (!party.some(Boolean)) continue;
+        this.#state.party = party;
+        const score = this.#battleForecastRace().winProduct;
+        if (!best || score > best.score) best = { party, score };
+      }
+      return { party: best.party, changed: best.party !== original };
+    } finally {
+      this.#state.party = original;
+      this.recomputePartyStats();
+    }
+  }
+
+  applyMutationParty() {
+    const pick = this.recommendMutationParty();
+    if (!pick?.changed) return { ok: false };
+    this.#state.party = pick.party;
+    this.recomputePartyStats();
+    return { ok: true, names: pick.party.filter(Boolean).map(slot => slot.name) };
+  }
+
+  // -------------------------------------------------------------- 전용 무기 각성
+  awakeningUnlocked() { return this.#state.tower.floor > AWAKEN_TOWER_FLOOR; }
+  #isAwakened(hero, star) { return !!hero && hero.weaponStar >= star && this.awakeningUnlocked(); }
+  #partyAwakened(b, name) {
+    return (b.combat?.party || this.#state.party).some(slot => slot?.name === name) && this.#isAwakened((b.combat?.heroes || this.#state.heroes)[name], 5);
+  }
+
+  weaponInfoFor(name) {
+    const hero = this.#state.heroes[name];
+    if (!hero) return null;
+    const raw = hero.weaponLevel * 0.02 * WEAPON_STAR_MUL[hero.weaponStar];
+    return { capped: raw >= WEAPON_CAP.normal, cooldownCut: this.#isAwakened(hero, 3), awakened: this.#isAwakened(hero, 5) && name in AWAKENINGS,
+      effect: AWAKENINGS[name] || null, unlocked: this.awakeningUnlocked() };
+  }
+
   // -------------------------------------------------------------- 마을 건물
   buildingUpgradeCost(building) {
     const level = this.#state.buildings[building];
@@ -1905,10 +2170,12 @@ export default class GameStore {
     const powderPerMinute = Math.min(43, 3 + Math.floor(snapshot.stage * .8));
     const woodPerMinute = Math.min(11, 2 + Math.floor(snapshot.stage * .18));
     const stonePerMinute = Math.min(7, 1 + Math.floor(snapshot.stage * .12));
-    const rawExp = Math.max(1, Math.floor(snapshot.stage / 10)) * safeMinutes;
+    const tiers = this.#state.tierProgress;
+    const { idleMul } = DIFFICULTY_TIERS[tiers.hard.maxStageCleared >= 10 ? 'hard' : tiers.normal.maxStageCleared >= 10 ? 'normal' : 'easy'];
+    const rawExp = Math.max(1, Math.floor(snapshot.stage / 10)) * safeMinutes * idleMul;
     const expCap = Math.max(1, Math.floor(requiredExp(this.#state.account.level) * .35));
-    return { gold, starPowder: powderPerMinute * safeMinutes, wood: woodPerMinute * safeMinutes,
-      stone: stonePerMinute * safeMinutes, accountExp: Math.min(rawExp, expCap) };
+    return { gold: gold * BigInt(idleMul), starPowder: powderPerMinute * safeMinutes * idleMul, wood: woodPerMinute * safeMinutes * idleMul,
+      stone: stonePerMinute * safeMinutes * idleMul, accountExp: Math.min(rawExp, expCap) };
   }
 
   prepareIdleReward(now = Date.now()) {
@@ -2182,7 +2449,7 @@ export default class GameStore {
     if (d.usesWeek <= 0) return { ok: false, reason: 'uses' };
     d.usesWeek -= 1;
     const tier = Math.min(5, Math.ceil(this.#state.buildings.observatory / 4));
-    const gain = [0, 6, 9, 13, 18, 24][tier];
+    const gain = [0, 300, 600, 1200, 2500, 5000][tier];
     this.#state.materials.starDew += gain;
     return { ok: true, gain };
   }
@@ -2193,9 +2460,10 @@ export default class GameStore {
     d.usesWeek -= 1;
     const gain = 80 + Math.floor(Math.random() * 346);
     this.#state.materials.starIron += gain;
-    this.#state.weaponBlueprint += 1;
     const legendaryBonus = Math.random() < 0.01;
-    return { ok: true, gain, blueprint: 1, legendaryBonus };
+    const blueprint = legendaryBonus ? 2 : 1;
+    this.#state.weaponBlueprint += blueprint;
+    return { ok: true, gain, blueprint, legendaryBonus };
   }
 
   // -------------------------------------------------------------- 현상 수배
@@ -2212,7 +2480,8 @@ export default class GameStore {
       this.#state.gold += g;
       reward = { gold: g };
     } else if (type === 'exp') {
-      const e = this.#battle.stage * 15;
+      const { base, gainMul } = DIFFICULTY_TIERS[this.#state.difficultyTier];
+      const e = (base + this.#battle.stage) * 15 * gainMul;
       this.#addAccountExp(e);
       reward = { exp: e };
     } else if (type === 'starIron') {
@@ -2255,7 +2524,7 @@ export default class GameStore {
       enemyHp: enemyMaxHp, enemyMaxHp,
       partyHp: this.#battle.partyMaxHp, partyMaxHp: this.#battle.partyMaxHp,
       elapsedMs: 0, partyIndex: 0,
-      ultimateCooldowns: this.#state.unlocked.ultimate ? [...INITIAL_BATTLE.ultimateCooldowns] : null
+      ultimateCooldowns: this.#state.unlocked.ultimate ? this.#startCooldowns() : null
     };
     this.#resetBattleEffects(this.#subBattle);
     return { ok: true, floor, enemyMaxHp };
@@ -2300,7 +2569,7 @@ export default class GameStore {
       enemyHp: enemyMaxHp, enemyMaxHp,
       partyHp: this.#battle.partyMaxHp, partyMaxHp: this.#battle.partyMaxHp,
       elapsedMs: 0, partyIndex: 0,
-      ultimateCooldowns: this.#state.unlocked.ultimate ? [...INITIAL_BATTLE.ultimateCooldowns] : null
+      ultimateCooldowns: this.#state.unlocked.ultimate ? this.#startCooldowns() : null
     };
     const b = this.#subBattle;
     b.combat = this.#captureContentParty(this.#state.party, 40);
@@ -2502,6 +2771,7 @@ export default class GameStore {
     const original = { party: this.#state.party, heroes: this.#state.heroes, account: this.#state.account, battle: this.#battle };
     try {
       this.#state.party = party.map(s => s ? { ...s } : null);
+      this.#loanParty = loan;
       if (loan) {
         this.#state.heroes = Object.fromEntries(LOAN_HEROES.map(name => [name, { ...createHeroRecord(), level: 20, star: 2 }]));
         this.#state.account = { ...original.account, level: 20 };
@@ -2512,6 +2782,7 @@ export default class GameStore {
         attack: this.effectiveAttack(), partyMaxHp: this.#battle.partyMaxHp, slotShares: [...this.#battle.slotShares], stage,
         ultimate: loan || this.#state.unlocked.ultimate, ultimateMode: loan ? 'auto' : this.#state.ultimateMode };
     } finally {
+      this.#loanParty = false;
       this.#state.party = original.party; this.#state.heroes = original.heroes; this.#state.account = original.account; this.#battle = original.battle;
     }
   }
@@ -2548,7 +2819,7 @@ export default class GameStore {
     if (!party.some(Boolean)) return { ok: false, reason: 'party' };
     const combat = this.#captureContentParty(party, stage, kind === 'lesson');
     const b = { mode: kind, id: String(id), stage, combat, enemyHp: hp, enemyMaxHp: hp, partyHp: combat.partyMaxHp, partyMaxHp: combat.partyMaxHp,
-      elapsedMs: 0, partyIndex: 0, ultimateCooldowns: combat.ultimate ? [...INITIAL_BATTLE.ultimateCooldowns] : null,
+      elapsedMs: 0, partyIndex: 0, ultimateCooldowns: combat.ultimate ? this.#startCooldowns(combat.party, combat.heroes) : null,
       resist: lesson?.resist || weekly?.resist, lesson, weekly, leg: 0, totalMs: 0 };
     if (relayTeams) b.teams = relayTeams.map(t => this.#captureContentParty(t, stage));
     this.#resetBattleEffects(b);
@@ -2585,7 +2856,7 @@ export default class GameStore {
     if (won && b.mode === 'relay' && b.leg === 0) {
       b.leg = 1; b.totalMs = b.elapsedMs; b.elapsedMs = 0; b.partyIndex = 0;
       b.combat = b.teams[1]; b.enemyHp = b.enemyMaxHp; b.partyMaxHp = b.combat.partyMaxHp; b.partyHp = b.partyMaxHp;
-      b.ultimateCooldowns = b.combat.ultimate ? [...INITIAL_BATTLE.ultimateCooldowns] : null;
+      b.ultimateCooldowns = b.combat.ultimate ? this.#startCooldowns(b.combat.party, b.combat.heroes) : null;
       this.#resetBattleEffects(b); return;
     }
     let message = won ? '도전 완료! 기록이 저장되었습니다.' : '이번 도전은 끝났어요. 편성과 성장을 바꿔 무료로 다시 도전할 수 있어요.';
@@ -2624,7 +2895,7 @@ export default class GameStore {
     m.claimed = true;
     this.#state.gold += 200000n;
     this.#addAccountExp(50);
-    if (key === 'summonOnce') this.#state.gems += 20n;
+    this.#state.gems += 60n;
     if (key === 'heroLevelUp') this.#state.materials.starPowder += 30;
     return { ok: true, rewardLabel: DAILY_MISSION_REWARD_LABEL[key] };
   }
@@ -2635,6 +2906,7 @@ export default class GameStore {
     m.claimed = true;
     this.#addAccountExp(100);
     this.#state.starBond += 50;
+    this.#state.gems += 100n;
     return { ok: true, rewardLabel: WEEKLY_MISSION_REWARD_LABEL };
   }
 
@@ -2643,7 +2915,7 @@ export default class GameStore {
     if (this.#state.attendance.days.includes(today)) return { ok: false, already: true };
     this.#state.attendance.days.push(today);
     const count = this.#state.attendance.days.length;
-    this.#state.gems += 10n;
+    this.#state.gems += 50n;
     if (count % 5 === 0) this.#state.materials.starPowder += 100;
     return { ok: true, count };
   }

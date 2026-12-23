@@ -152,7 +152,7 @@ export function initVillageView({ store, toast, onChange }) {
     if (!result.ok) { toast.show('오늘 남은 횟수가 없습니다.'); return; }
     if (key === 'expedition') toast.show(`탐사 완료 · 선택 재료 +${result.amount}`);
     else if (key === 'sanctuary') toast.show(`별이슬 성소 완료 · 별이슬 +${result.gain}`);
-    else toast.show(`고대 무구고 완료 · 별철 +${result.gain} · 무기 도면 +1${result.legendaryBonus ? ' · 레전더리 도면 획득!' : ''}`);
+    else toast.show(`고대 무구고 완료 · 별철 +${result.gain} · 무기 도면 +${result.blueprint}${result.legendaryBonus ? ' · 도면 추가 발견!' : ''}`);
     store.saveGame();
     onChange();
   });

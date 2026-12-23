@@ -1,0 +1,51 @@
+/* v0.5.0 별자리판 · 별무리 공명 · 변이 별길 · 무기 각성 */
+.pg-note { margin: 6px 0 0; font-size: 11px; line-height: 1.6; color: var(--muted); word-break: keep-all; }
+.pg-note strong { color: var(--gold); }
+.pg-note.on { color: var(--cyan); }
+
+/* 별자리판 */
+.board-sky { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 14px; background: radial-gradient(circle at 50% 35%, #2b2a63, #100f28 75%); }
+.board-line { stroke: rgba(255, 255, 255, .16); stroke-width: .5; }
+.board-line.lit { stroke: var(--gold); stroke-width: .8; }
+.board-star { fill: #5c5a86; }
+.board-star.lit { fill: var(--gold); }
+.board-star.next { fill: var(--cyan); animation: board-next 1.4s ease-in-out infinite; }
+.board-star.key { stroke: #fff; stroke-width: .4; }
+@keyframes board-next { 50% { opacity: .35; } }
+body.reduce-motion .board-star.next { animation: none; }
+@media (prefers-reduced-motion: reduce) { .board-star.next { animation: none; } }
+.board-traits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+.board-traits button { min-height: 58px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: #26234a; color: var(--text); font: inherit; font-size: 11px; line-height: 1.5; text-align: left; word-break: keep-all; cursor: pointer; }
+.board-traits button strong { display: block; font-size: 12px; }
+.board-traits button.active { border-color: var(--gold); background: #453a5d; }
+.board-traits button:disabled { cursor: default; }
+.board-traits button:disabled:not(.active) { opacity: .55; }
+
+/* 별무리 공명 */
+.resonance-card { margin: 4px 0 14px; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(145deg, #2c2858, #191733); }
+.resonance-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.resonance-head strong:last-child { color: var(--gold); }
+.resonance-track { height: 8px; margin-top: 9px; overflow: hidden; border-radius: 6px; background: #100f28; }
+.resonance-track i { display: block; height: 100%; background: linear-gradient(90deg, #9676ff, #ffd976); }
+.resonance-rewards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.resonance-rewards button { min-height: 46px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: #6550ba; color: var(--text); font: inherit; font-size: 11px; line-height: 1.45; cursor: pointer; }
+.resonance-rewards button:disabled { background: #302b5a; opacity: .6; cursor: default; }
+
+/* 변이 별길 */
+.mutation-panel { margin-top: 12px; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.mutation-panel[hidden], .sub-battle-mode .mutation-panel, .no-party-mode .mutation-panel { display: none; }
+.mutation-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.mutation-head span { font-size: 11px; color: var(--muted); }
+.mutation-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 10px; }
+.mutation-card { display: flex; flex-direction: column; gap: 3px; padding: 9px 8px; border: 1px solid var(--line); border-radius: 12px; background: #26234a; color: var(--text); font: inherit; font-size: 11px; line-height: 1.45; text-align: left; word-break: keep-all; cursor: pointer; }
+.mutation-card strong { font-size: 12px; }
+.mutation-card small { font-size: 10.5px; color: var(--gold); }
+.mutation-card.active { border-color: var(--cyan); background: #2b3f63; }
+.mutation-party { width: 100%; min-height: 44px; margin-top: 9px; border: 0; border-radius: 11px; background: #367692; color: #fff; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; }
+.enemy[data-mutation]::after { content: ""; position: absolute; inset: 4px; border: 3px solid var(--mutation-color); border-radius: 50%; box-shadow: 0 0 14px var(--mutation-color); pointer-events: none; }
+.enemy[data-mutation="iron"] { --mutation-color: #b9c3d6; }
+.enemy[data-mutation="veil"] { --mutation-color: #a9ecff; }
+.enemy[data-mutation="drought"] { --mutation-color: #ffb067; }
+.enemy[data-mutation="spring"] { --mutation-color: #8bf0b0; }
+.damage-pop.weak { color: #ffe066; }
+.damage-pop.resisted { color: #b9c3d6; font-size: 16px; }

@@ -1,7 +1,9 @@
 import { $, $$ } from '../dom/dom.js';
 import { formatUnit } from '../domain/units.js';
 import { STAGE_NAMES, chapterBackgroundPath, enemyImagePath, heroSdImagePath, heroRoleOf } from '../domain/heroCatalog.js';
+import { MUTATIONS, TIER_LABEL } from '../domain/progression.js';
 import { battleVfx } from './battleVfx.js';
+import { initMutationView, refreshMutationView } from './mutationView.js';
 
 const ULT_HIT_BASE_MS = { 1: 480, 2: 320, 3: 220 };
 const LUNGE_REMOVE_MS = { 1: 340, 2: 240, 3: 170 };
@@ -188,10 +190,20 @@ function queueUltimateCast(store, fired, queueIndex = 0) {
   }, hitDelay);
 }
 
+function killMessage(store, kill) {
+  return [
+    `${kill.isBoss ? 'BOSS ' : ''}STAGE ${store.battle.stage} / 50`,
+    `💰 ${formatUnit(kill.earnedReward)} 획득`,
+    kill.gems ? `💎 +${kill.gems}` : '',
+    kill.engraved ? `★ ${MUTATIONS[kill.engraved].name} 각인` : '',
+    kill.newSegment ? '새 변이 별길을 고를 수 있어요' : ''
+  ].filter(Boolean).join(' · ');
+}
+
 function applyUltimateResult(store, toast, result) {
   queueUltimateCast(store, result, 0);
   if (result.killResult) {
-    toast.show(`${result.killResult.isBoss ? 'BOSS ' : ''}STAGE ${store.battle.stage} / 50 · 💰 ${formatUnit(result.killResult.earnedReward)} 획득`);
+    toast.show(killMessage(store, result.killResult));
     beginAreaTravel(store);
   }
 }
@@ -200,6 +212,7 @@ export function initAdventureView({ store, toast, onChange, onNavigateToParty, o
   renderParty(store);
   renderUltSkillBar(store);
   updateEnemyDisplay(store);
+  initMutationView({ store, toast, onChange, onBattleChanged: () => showAdventureView(store) });
 
   // Navigation is owned by app.js, so observe this page's existing active flag
   // and release all presentation work as soon as the adventure tab is hidden.
@@ -283,8 +296,7 @@ export function initAdventureView({ store, toast, onChange, onNavigateToParty, o
       toast.show(result.reason === 'locked' ? '이전 난이도를 50단계까지 클리어해야 열립니다.' : '전환할 수 없습니다.');
       return;
     }
-    const label = { easy: '쉬움', normal: '보통', hard: '어려움' }[tier];
-    toast.show(`난이도 ${label}(으)로 전환했습니다.`);
+    toast.show(`난이도 ${TIER_LABEL[tier]}(으)로 전환했습니다.`);
     onChange();
   });
 
@@ -333,12 +345,21 @@ function updateEnemyDisplay(store) {
   $('#battleScene').style.setProperty('--battle-offset', `${-((stage - 1) % 10) * 93}px`);
 }
 
+const HIT_LABEL = { ult: 'ULT ', shield: 'SHIELD ', reflect: 'REFLECT ', weak: '약점 ', resisted: '저항 ' };
+
+/** 변이 저항에 따른 표시 종류. 별의 길 본편에만 있다. */
+function resistKind(store, attackerName) {
+  const resist = store.subBattle ? null : store.battle.resist;
+  const permille = resist?.[['수호', '전사', '사수'].includes(heroRoleOf(attackerName)) ? 'phys' : 'mag'] ?? 1000;
+  return permille > 1000 ? 'weak' : permille < 1000 ? 'resisted' : '';
+}
+
 function spawnDamage(damage, critical, kind = '') {
   if (damage <= 0n) return;
   const pop = document.createElement('span');
   pop.className = `damage-pop${critical ? ' crit' : ''}${kind ? ` ${kind}` : ''}`;
   const positive = ['heal', 'shield'].includes(kind);
-  pop.textContent = `${kind === 'ult' ? 'ULT ' : critical ? 'CRIT ' : kind === 'shield' ? 'SHIELD ' : kind === 'reflect' ? 'REFLECT ' : ''}${positive ? '+' : '-'}${formatUnit(damage)}`;
+  pop.textContent = `${critical ? 'CRIT ' : ''}${HIT_LABEL[kind] || ''}${positive ? '+' : '-'}${formatUnit(damage)}`;
   pop.style.marginLeft = `${Math.round((Math.random() - 0.5) * 54)}px`;
   $('#damageLayer').appendChild(pop);
   presentationTimeout(() => pop.remove(), kind === 'ult' ? 900 : 780);
@@ -356,7 +377,7 @@ function presentCombatFeedback(store, result, attacker, attackerName, enemySprit
   if (healing && attacker) { attacker.classList.add('healing'); presentationTimeout(() => attacker.classList.remove('healing'), 520); }
   const delay = battleVfx.effectiveQuality() === 'minimal' ? 80 : (BASIC_HIT_MS[store.state.battleSpeed] ?? BASIC_HIT_MS[1]);
   presentationTimeout(() => {
-    if (result.damage > 0n) { enemySprite.classList.add('hit'); presentationTimeout(() => enemySprite.classList.remove('hit'), 180); spawnDamage(result.damage, result.critical); }
+    if (result.damage > 0n) { enemySprite.classList.add('hit'); presentationTimeout(() => enemySprite.classList.remove('hit'), 180); spawnDamage(result.damage, result.critical, resistKind(store, attackerName)); }
     if (result.healed > 0n) spawnDamage(result.healed, false, 'heal');
     if (result.absorbed > 0n) spawnDamage(result.absorbed, false, 'shield');
     if (result.reflected > 0n) spawnDamage(result.reflected, false, 'reflect');
@@ -439,7 +460,7 @@ export function tickAdventure(store, toast) {
   if (result.killed) {
     beginAreaTravel(store);
     if (toast) {
-      toast.show(`${result.killResult.isBoss ? 'BOSS ' : ''}STAGE ${store.battle.stage} / 50 · 💰 ${formatUnit(result.killResult.earnedReward)} 획득`);
+      toast.show(killMessage(store, result.killResult));
       if (result.killResult.looped) toast.show('별의 길 50 스테이지 클리어! 1단계부터 반복합니다.');
     }
   } else if (result.defeated) {
@@ -495,27 +516,24 @@ function tickSubBattle(store, toast) {
   return undefined;
 }
 
+// 균형 편성(수호·지원·전사·사수·술사)이 보스를 절반 이상 이기는 성장치. 공명은 넣지 않은 시뮬레이션 추정값이다.
+const RECOMMENDED_GROWTH = { // [보스 단계, 성급, 정령 레벨, 별자리]
+  easy: [[10, 2, 10, 0], [20, 3, 15, 3], [30, 3, 25, 8], [40, 4, 45, 12], [50, 5, 90, 15]],
+  normal: [[10, 5, 195, 18], [20, 6, 65, 20], [30, 6, 110, 20], [40, 6, 180, 20], [50, 6, 240, 20]],
+  hard: [[10, 6, 410, 20], [20, 6, 650, 20], [30, 6, 940, 20], [40, 6, 1390, 20], [50, 6, 1880, 20]]
+};
+
 function renderRecommendTable(store) {
-  const rows = [
-    ['1~9 일반', '1성', 'Lv.1~15'],
-    ['10 보스', '2성', 'Lv.10 / 50'],
-    ['11~19 일반', '2성', 'Lv.15~35'],
-    ['20 보스', '2성', 'Lv.25 / 65'],
-    ['21~29 일반', '3성', 'Lv.30~50'],
-    ['30 보스', '3성', 'Lv.40 / 80'],
-    ['31~39 일반', '4성', 'Lv.45~65'],
-    ['40 보스', '4성', 'Lv.55 / 95'],
-    ['41~49 일반', '5성', 'Lv.60~85'],
-    ['50 보스', '5성', 'Lv.70 / 110']
-  ];
+  const tier = store.state.difficultyTier;
+  const rows = RECOMMENDED_GROWTH[tier].map(([stage, star, level, board]) => [`${stage} 보스`, `${star}성`, `Lv.${level}`, board ? `${board}개` : '-']);
   const heroes = Object.values(store.state.heroes);
   const avgStar = heroes.length ? (heroes.reduce((sum, h) => sum + h.star, 0) / heroes.length).toFixed(1) : '0';
   const avgLevel = heroes.length ? Math.round(heroes.reduce((sum, h) => sum + h.level, 0) / heroes.length) : 0;
   $('#recommendTableContent').innerHTML = `
-    <p style="color:var(--muted);margin:0 0 10px">현재 내 파티: 평균 ★${avgStar} · Lv.${avgLevel}</p>
+    <p style="color:var(--muted);margin:0 0 10px">${TIER_LABEL[tier]} 난이도 · 균형 편성 기준 추정치<br>보유 정령 평균 ★${avgStar} · Lv.${avgLevel}</p>
     <table style="width:100%;border-collapse:collapse">
-      <thead><tr style="color:var(--cyan)"><th style="text-align:left;padding:4px">구간</th><th style="text-align:left;padding:4px">권장 성급</th><th style="text-align:left;padding:4px">권장 레벨</th></tr></thead>
-      <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:5px 4px">${r[0]}</td><td style="padding:5px 4px">${r[1]}</td><td style="padding:5px 4px">${r[2]}</td></tr>`).join('')}</tbody>
+      <thead><tr style="color:var(--cyan)"><th style="text-align:left;padding:4px">구간</th><th style="text-align:left;padding:4px">권장 성급</th><th style="text-align:left;padding:4px">권장 레벨</th><th style="text-align:left;padding:4px">별자리</th></tr></thead>
+      <tbody>${rows.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:5px 4px">${r[0]}</td><td style="padding:5px 4px">${r[1]}</td><td style="padding:5px 4px">${r[2]}</td><td style="padding:5px 4px">${r[3]}</td></tr>`).join('')}</tbody>
     </table>
   `;
 }
@@ -545,6 +563,7 @@ function renderSubBattleHud(store) {
   $('#battleScene').style.setProperty('--battle-bg', `url('${chapterBackgroundPath(artStage)}')`);
   $('#battleScene').style.setProperty('--battle-offset', '0px');
   $('#forecastBadge').innerHTML = '';
+  refreshMutationView(store);
   $('#enemyHp').textContent = formatUnit(sub.enemyHp > 0n ? sub.enemyHp : 0n);
   $('#enemyMaxHp').textContent = formatUnit(sub.enemyMaxHp);
   const hpRatio = sub.enemyHp <= 0n ? 0 : Number((sub.enemyHp * 10000n) / sub.enemyMaxHp) / 100;
@@ -620,6 +639,7 @@ export function refreshAdventureView(store) {
   $('#partyHpFill').style.width = `${Math.max(0, Math.min(100, partyHpRatio))}%`;
 
   updateUltSkillBar(store);
+  refreshMutationView(store);
 
   $('#speedLabel').textContent = `×${store.state.battleSpeed} SPEED`;
   $('#ultimateAutoBtn').classList.toggle('active', store.state.ultimateMode === 'auto');
