@@ -25,7 +25,7 @@ export const DAILY_MISSION_REWARD_LABEL = Object.freeze({
 });
 export const WEEKLY_MISSION_REWARD_LABEL = '🤝 별의 인연 50 · 💎 보석 100 · 계정 EXP 100';
 
-const MERGE_COSTS = [0, 1, 2, 3, 5, 8];
+const MERGE_COSTS = [0, 1, 2, 3, 5, 8, 13]; // 색인 = 합친 뒤의 성급
 const STAR_MULTIPLIERS = [0, 1, 2, 4, 10, 35, 170]; // Number[] — recomputePartyStats()의 float 누산
   // 단계에서만 쓰이므로(최종에 BigInt(Math.round(...))) 타입 변경 없음.
 // 레전더리 전용 궁극기 배율. 설계 표기는 소수(1, 1, 1, 1.5, 2, 3)지만 BigInt 곱셈에는 분수를 쓸 수
@@ -352,7 +352,8 @@ export default class GameStore {
       materials: { ...base.materials, ...(s.materials || {}) },
       account: { ...base.account, ...(s.account || {}) },
       heroes: { ...base.heroes, ...(s.heroes || {}) },
-      shardPool: { ...base.shardPool, ...(s.shardPool || {}) },
+      // 6성 비용이 없던 버전에서 깨진 조각 수(NaN → null)는 0으로 되돌린다.
+      shardPool: Object.fromEntries(Object.keys(base.shardPool).map(key => [key, Number.isFinite(s.shardPool?.[key]) ? s.shardPool[key] : 0])),
       party: Array.isArray(s.party) && s.party.length === 5 ? s.party : base.party,
       partyPresets: Array.isArray(s.partyPresets) ? s.partyPresets : base.partyPresets,
       tutorial: { ...base.tutorial, ...(s.tutorial || {}) }, // 신규

@@ -188,6 +188,20 @@ for (const name of Object.keys(AWAKENINGS)) assert(ALL_HEROES.some(h => h.name =
   }
 }
 
+// 6성 합치기: 조각 13개와 전용 조각 1개. 예전에 깨진 조각 수는 0으로 복구된다.
+{
+  const g = make();
+  g.state.heroes['미스트'].ownShards = 1;
+  g.state.shardPool.common = 12;
+  assert.equal(g.mergeHeroNamed('미스트').shortfall, 1);
+  g.state.shardPool.common = 20;
+  assert.equal(g.bulkMergeHero('미스트').costs.shards, 13);
+  assert.equal(g.state.heroes['미스트'].star, 6);
+  assert.equal(g.state.shardPool.common, 7);
+  g.state.shardPool.common = NaN;
+  assert.equal(reload(g).state.shardPool.common, 0);
+}
+
 // v6 저장 이관: 단계 기록은 그대로, 적 체력만 새 곡선으로 바뀐다.
 {
   const g = make(PARTY, { stage: 18 });
